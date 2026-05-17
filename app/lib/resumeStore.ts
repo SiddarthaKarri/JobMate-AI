@@ -44,10 +44,11 @@ export const useResumeStore = create<ResumeStore>((set, get) => ({
 
         try {
             const { kv } = usePuterStore.getState();
+            const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000';
             // Fetch all keys starting with 'resume:'
-            const resumeEntries = (await kv.list('resume:*', true)) as KVItem[];
+            const resumeEntries = ((await kv.list('resume:*', true)) || []) as KVItem[];
 
-            const resumes = resumeEntries?.map((entry) => {
+            const kvResumes = resumeEntries?.map((entry) => {
                 try {
                     return JSON.parse(entry.value) as ResumeData;
                 } catch (e) {
@@ -55,6 +56,43 @@ export const useResumeStore = create<ResumeStore>((set, get) => ({
                     return null;
                 }
             }).filter((r): r is ResumeData => r !== null) || [];
+
+            let backendResumes: ResumeData[] = [];
+            try {
+                const resp = await fetch(`${BACKEND_URL}/api/admin/resumes?limit=200`);
+                if (resp.ok) {
+                    const data = await resp.json();
+                    backendResumes = (data.resumes || []).map((item: any) => ({
+                        id: item.id,
+                        resumePath: item.resume_path,
+                        imagePath: item.image_path,
+                        companyName: item.company_name,
+                        jobTitle: item.job_title,
+                        jobDescription: item.job_description,
+                        feedback: item.feedback || {
+                            overallScore: 0,
+                            ATS: { score: 0, tips: [] },
+                            toneAndStyle: { score: 0, tips: [] },
+                            content: { score: 0, tips: [] },
+                            structure: { score: 0, tips: [] },
+                            skills: { score: 0, tips: [] },
+                        },
+                        createdAt: item.created_at,
+                    }));
+                }
+            } catch (e) {
+                // Keep KV results even if backend is unavailable.
+            }
+
+            const merged = new Map<string, ResumeData>();
+            for (const r of backendResumes) merged.set(r.id, r);
+            for (const r of kvResumes) merged.set(r.id, r);
+
+            const resumes = Array.from(merged.values()).sort((a, b) => {
+                const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+                const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+                return bTime - aTime;
+            });
 
             set({ resumes, isLoading: false });
         } catch (error) {
@@ -120,7 +158,15 @@ export const useResumeStore = create<ResumeStore>((set, get) => ({
         try {
             const { kv, fs } = usePuterStore.getState();
             const currentResumes = get().resumes;
-            const resumeToDelete = currentResumes.find(r => r.id === id);
+
+            let resumeToDelete = currentResumes.find(r => r.id === id);
+
+            if (!resumeToDelete) {
+                const resumeFromKv = await kv.get(`resume:${id}`);
+                if (resumeFromKv) {
+                    resumeToDelete = JSON.parse(resumeFromKv) as ResumeData;
+                }
+            }
 
             if (!resumeToDelete) {
                 throw new Error("Resume not found");
@@ -128,6 +174,14 @@ export const useResumeStore = create<ResumeStore>((set, get) => ({
 
             // 1. Delete from KV
             await kv.delete(`resume:${id}`);
+
+            // 1b. Delete from backend (best effort)
+            try {
+                const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000';
+                await fetch(`${BACKEND_URL}/api/admin/resumes/${id}`, { method: 'DELETE' });
+            } catch {
+                // Ignore backend delete failures here; KV deletion is primary for local UX.
+            }
 
             // 2. Delete files from FS (fail safe - if file doesn't exist, just continue)
             try {
@@ -164,7 +218,14 @@ export const useResumeStore = create<ResumeStore>((set, get) => ({
         try {
             const { kv, fs } = usePuterStore.getState();
             const currentResumes = get().resumes;
-            const resume = currentResumes.find(r => r.id === parentId);
+            let resume = currentResumes.find(r => r.id === parentId);
+
+            if (!resume) {
+                const resumeFromKv = await kv.get(`resume:${parentId}`);
+                if (resumeFromKv) {
+                    resume = JSON.parse(resumeFromKv) as ResumeData;
+                }
+            }
 
             if (!resume || !resume.versions) {
                 throw new Error("Resume or version not found");

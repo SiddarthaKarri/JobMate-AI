@@ -13,15 +13,17 @@ export function meta() {
 
 export default function Resumes() {
     const { resumes, isLoading, error, loadResumes, deleteResume } = useResumeStore();
-    const { fs } = usePuterStore();
+    const { fs, puterReady } = usePuterStore();
     const navigate = useNavigate();
 
     // We need to resolve image blobs for thumbnails
     const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
 
     useEffect(() => {
-        loadResumes();
-    }, []);
+        if (puterReady) {
+            loadResumes();
+        }
+    }, [puterReady, loadResumes]);
 
     // Load thumbnails when resumes are loaded
     useEffect(() => {
@@ -107,10 +109,10 @@ export default function Resumes() {
                 ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                         {resumes.map((resume) => (
-                            <Link
+                            <div
                                 key={resume.id}
-                                to={`/resume/${resume.id}`}
-                                className="group relative bg-white/70 backdrop-blur-md rounded-2xl border border-white/20 shadow-lg hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full hover:-translate-y-1"
+                                onClick={() => navigate(`/resume/${resume.id}`)}
+                                className="group relative bg-white/70 backdrop-blur-md rounded-2xl border border-white/20 shadow-lg hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full hover:-translate-y-1 cursor-pointer"
                             >
                                 {/* Thumbnail */}
                                 <div className="h-48 bg-gray-100 overflow-hidden relative">
@@ -151,8 +153,9 @@ export default function Resumes() {
                                         </span>
 
                                         <button
+                                            type="button"
                                             onClick={(e) => handleDelete(e, resume.id)}
-                                            className="text-gray-400 hover:text-red-500 hover:bg-red-50 p-2 rounded-full transition-all"
+                                            className="text-gray-400 hover:text-red-500 hover:bg-red-50 p-2 rounded-full transition-all z-20 cursor-pointer"
                                             title="Delete Resume"
                                         >
                                             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -161,7 +164,7 @@ export default function Resumes() {
                                         </button>
                                     </div>
                                 </div>
-                            </Link>
+                            </div>
                         ))}
                     </div>
                 )}

@@ -1,4 +1,4 @@
-import { Link } from "react-router";
+import { useNavigate } from "react-router";
 import ScoreCircle from "~/components/ScoreCircle";
 import { useEffect, useState } from "react";
 import { usePuterStore } from "~/lib/puter";
@@ -6,13 +6,16 @@ import { useResumeStore } from "~/lib/resumeStore";
 import ConfirmDialog from "./ConfirmDialog";
 
 const ResumeCard = ({ resume: { id, companyName, jobTitle, feedback, imagePath } }: { resume: Resume }) => {
+    const navigate = useNavigate();
     const { fs } = usePuterStore();
-    const { deleteResume } = useResumeStore();
+    const { deleteResume, loadResumes } = useResumeStore();
     const [resumeUrl, setResumeUrl] = useState('');
     const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     useEffect(() => {
         const loadResume = async () => {
+            if (!imagePath) return;
             const blob = await fs.read(imagePath);
             if (!blob) return;
             let url = URL.createObjectURL(blob);
@@ -29,44 +32,60 @@ const ResumeCard = ({ resume: { id, companyName, jobTitle, feedback, imagePath }
     };
 
     const handleConfirmDelete = async () => {
-        await deleteResume(id);
-        setShowDeleteDialog(false);
+        setIsDeleting(true);
+        try {
+            await deleteResume(id);
+            // Reload the resume list to ensure backend + KV are in sync
+            await loadResumes();
+        } catch (error) {
+            console.error('Delete failed:', error);
+        } finally {
+            setShowDeleteDialog(false);
+            setIsDeleting(false);
+        }
     };
 
     return (
         <>
-            <Link to={`/resume/${id}`} className="resume-card animate-in fade-in duration-1000 relative group">
+            <div className="resume-card animate-in fade-in duration-1000 relative group cursor-pointer">
                 <button
+                    type="button"
                     onClick={handleDeleteClick}
-                    className="absolute top-2 right-2 bg-white/80 hover:bg-red-50 text-gray-400 hover:text-red-500 p-2 rounded-full opacity-0 group-hover:opacity-100 transition-all z-10 shadow-sm"
+                    disabled={isDeleting}
+                    className="absolute top-2 right-2 bg-white/90 hover:bg-red-50 text-gray-400 hover:text-red-500 p-2 rounded-full opacity-0 group-hover:opacity-100 transition-all z-20 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     title="Delete Resume"
                 >
                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                     </svg>
                 </button>
-                <div className="resume-card-header">
-                    <div className="flex flex-col gap-2">
-                        {companyName && <h2 className="!text-black font-bold break-words">{companyName}</h2>}
-                        {jobTitle && <h3 className="text-lg break-words text-gray-500">{jobTitle}</h3>}
-                        {!companyName && !jobTitle && <h2 className="!text-black font-bold">Resume</h2>}
-                    </div>
-                    <div className="flex-shrink-0">
-                        <ScoreCircle score={feedback.overallScore} />
-                    </div>
-                </div>
-                {resumeUrl && (
-                    <div className="gradient-border animate-in fade-in duration-1000">
-                        <div className="w-full h-full">
-                            <img
-                                src={resumeUrl}
-                                alt="resume"
-                                className="w-full h-[350px] max-sm:h-[200px] object-cover object-top"
-                            />
+                <div 
+                    onClick={() => navigate(`/resume/${id}`)}
+                    className="w-full h-full z-10"
+                >
+                    <div className="resume-card-header">
+                        <div className="flex flex-col gap-2">
+                            {companyName && <h2 className="!text-black font-bold break-words">{companyName}</h2>}
+                            {jobTitle && <h3 className="text-lg break-words text-gray-500">{jobTitle}</h3>}
+                            {!companyName && !jobTitle && <h2 className="!text-black font-bold">Resume</h2>}
+                        </div>
+                        <div className="flex-shrink-0">
+                            <ScoreCircle score={feedback?.overallScore || 0} />
                         </div>
                     </div>
-                )}
-            </Link>
+                    {resumeUrl && (
+                        <div className="gradient-border animate-in fade-in duration-1000">
+                            <div className="w-full h-full">
+                                <img
+                                    src={resumeUrl}
+                                    alt="resume"
+                                    className="w-full h-[350px] max-sm:h-[200px] object-cover object-top"
+                                />
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </div>
 
             <ConfirmDialog
                 isOpen={showDeleteDialog}

@@ -4,3 +4,10 @@
 # React Router
 /.react-router/
 /build/
+
+# Backend 
+backend/
+
+# venv
+/venv/
+/.venv/

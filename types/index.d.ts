@@ -9,11 +9,15 @@ interface Resume {
 
 interface Feedback {
     overallScore: number;
+    recruiterImpactScore?: number;
+    technicalStrengthScore?: number;
+    faangReadinessScore?: number;
     ATS: {
         score: number;
         tips: {
             type: "good" | "improve";
             tip: string;
+            explanation?: string;
         }[];
     };
     toneAndStyle: {

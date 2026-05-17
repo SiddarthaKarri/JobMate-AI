@@ -4,6 +4,8 @@ export default [
     index("routes/home.tsx"),
     route('/upload', 'routes/upload.tsx'),
     route('/resume/:id', 'routes/resume.tsx'),
+    route('/resume-analysis/:id', 'routes/resume-analysis.tsx'),
+    route('/dashboard', 'routes/dashboard.tsx'),
     route('/jobs', 'routes/jobs.tsx'),
     route('/wipe', 'routes/wipe.tsx'),
 ] satisfies RouteConfig;

@@ -4,6 +4,7 @@ import ResumeCard from "~/components/ResumeCard";
 import { Link } from "react-router";
 import { useEffect } from "react";
 import { useResumeStore } from "~/lib/resumeStore";
+import { usePuterStore } from "~/lib/puter";
 
 export function meta({ }: Route.MetaArgs) {
   return [
@@ -14,10 +15,13 @@ export function meta({ }: Route.MetaArgs) {
 
 export default function Home() {
   const { resumes, isLoading, loadResumes } = useResumeStore();
+  const { puterReady } = usePuterStore();
 
   useEffect(() => {
-    loadResumes();
-  }, []);
+    if (puterReady) {
+      loadResumes();
+    }
+  }, [puterReady, loadResumes]);
 
   return <main className="bg-[url('/images/bg-main.svg')] bg-cover">
     <Navbar />
