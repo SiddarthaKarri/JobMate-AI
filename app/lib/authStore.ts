@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { 
     signInWithEmailAndPassword, 
     createUserWithEmailAndPassword, 
-    signInWithPopup, 
+    signInWithRedirect,
+    getRedirectResult,
     GoogleAuthProvider, 
     signOut as firebaseSignOut, 
     onAuthStateChanged,
@@ -161,19 +162,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         set({ isLoading: true, error: null });
         try {
             const provider = new GoogleAuthProvider();
-            const userCredential = await signInWithPopup(auth, provider);
-            set({ 
-                user: userCredential.user, 
-                isAuthenticated: true, 
-                isLoading: false 
-            });
-            // Sync guest assets in the background
-            syncGuestResumes(userCredential.user.uid);
+            await signInWithRedirect(auth, provider);
         } catch (err: any) {
             let message = "Failed to sign in with Google.";
-            if (err?.code === "auth/popup-closed-by-user") {
-                message = "Google sign-in popup was closed before completing.";
-            } else if (err?.message) {
+            if (err?.message) {
                 message = err.message;
             }
             set({ error: message, isLoading: false, isAuthenticated: false });
@@ -205,6 +197,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             set({ isLoading: false });
             return () => {};
         }
+
+        // Capture sign-in redirect result on return
+        getRedirectResult(auth)
+            .then((result) => {
+                if (result?.user) {
+                    set({ 
+                        user: result.user, 
+                        isAuthenticated: true, 
+                        isLoading: false 
+                    });
+                    syncGuestResumes(result.user.uid);
+                }
+            })
+            .catch((err) => {
+                console.error("Google redirect sign-in error:", err);
+                set({ error: err.message, isLoading: false });
+            });
 
         const unsubscribe = onAuthStateChanged(auth, (user) => {
             if (user) {

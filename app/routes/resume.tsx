@@ -50,6 +50,7 @@ const Resume = () => {
     const [resumeData, setResumeData] = useState<ResumeData | null>(null);
     const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
     const [isUploading, setIsUploading] = useState(false);
+    const [isSyncing, setIsSyncing] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [versionToDelete, setVersionToDelete] = useState<string | null>(null);
 
@@ -69,6 +70,9 @@ const Resume = () => {
 
     // Load Resume Data on Mount/Auth Shift
     useEffect(() => {
+        let isMounted = true;
+        let pollTimer: NodeJS.Timeout | null = null;
+
         const loadResume = async () => {
             if (!id) return;
             
@@ -79,6 +83,8 @@ const Resume = () => {
                     const docSnap = await getDoc(docRef);
                     if (docSnap.exists()) {
                         const data = docSnap.data() as ResumeData;
+                        if (!isMounted) return;
+                        setIsSyncing(false);
                         setResumeData(data);
                         setSelectedVersionId(data.id);
                         
@@ -100,6 +106,13 @@ const Resume = () => {
 
                         loadVersionAssets(pUrl, iUrl, data.feedback, false);
                         return;
+                    } else {
+                        // Document doesn't exist in Firestore yet (syncing is still in progress!)
+                        if (isMounted) {
+                            setIsSyncing(true);
+                        }
+                        pollTimer = setTimeout(loadResume, 1500);
+                        return;
                     }
                 }
                 
@@ -108,6 +121,8 @@ const Resume = () => {
                 const localSummary = guestResumes.find((r: any) => r.id === id);
                 
                 if (localSummary) {
+                    if (!isMounted) return;
+                    setIsSyncing(false);
                     // Populate basic skeleton metadata
                     const localData: ResumeData = {
                         id: localSummary.id,
@@ -145,6 +160,11 @@ const Resume = () => {
         };
 
         loadResume();
+
+        return () => {
+            isMounted = false;
+            if (pollTimer) clearTimeout(pollTimer);
+        };
     }, [id, isAuthenticated, user]);
 
     const loadVersionAssets = (pUrl: string, iUrl: string, fb: any, isLocalBlob = false) => {
@@ -423,6 +443,18 @@ const Resume = () => {
 
     return (
         <main className="!pt-0 min-h-screen pb-12">
+            {isSyncing && (
+                <div className="fixed inset-0 z-50 bg-white/80 backdrop-blur-md flex flex-col items-center justify-center gap-4">
+                    <span className="w-12 h-12 border-4 border-black/10 border-t-black rounded-full animate-spin"></span>
+                    <div className="text-center">
+                        <h3 className="text-lg font-bold text-gray-900 font-sans">Syncing your analysis...</h3>
+                        <p className="text-xs text-gray-500 font-semibold mt-1 font-sans">
+                            Securing your resume and generating deep recruiter suggestions. Just a moment!
+                        </p>
+                    </div>
+                </div>
+            )}
+
             <input
                 type="file"
                 ref={fileInputRef}
