@@ -7,5 +7,7 @@ export default [
     route('/resume-analysis/:id', 'routes/resume-analysis.tsx'),
     route('/dashboard', 'routes/dashboard.tsx'),
     route('/jobs', 'routes/jobs.tsx'),
+    route('/resumes', 'routes/resumes.tsx'),
+    route('/auth', 'routes/auth.tsx'),
     route('/wipe', 'routes/wipe.tsx'),
 ] satisfies RouteConfig;

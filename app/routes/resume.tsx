@@ -1,126 +1,229 @@
-import { Link, useParams } from "react-router";
+import { Link, useParams, useNavigate } from "react-router";
 import { useEffect, useState, useRef } from "react";
-import { usePuterStore } from "~/lib/puter";
+import { useAuthStore } from "~/lib/authStore";
 import Summary from "~/components/Summary";
 import ATS from "~/components/ATS";
 import Details from "~/components/Details";
 import ResumeSkeleton from "~/components/ResumeSkeleton";
 import FeedbackSkeleton from "~/components/FeedbackSkeleton";
-import { useResumeStore, type ResumeVersion, type ResumeData } from "~/lib/resumeStore";
 import { convertPdfToImage } from "~/lib/pdf2img";
-import { prepareInstructions } from "../../constants";
 import ConfirmDialog from "~/components/ConfirmDialog";
 import { normalizeBackendAnalysis } from "~/lib/analysisAdapter";
+import { db } from "~/lib/firebase";
+import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { getGuestAssets, saveGuestAssets } from "~/lib/indexedDb";
+import { generateUUID } from "~/lib/utils";
 
 export const meta = () => ([
-    { title: 'AI Analyzer | Review ' },
-    { name: 'description', content: 'Detailed overview of your resume' },
+    { title: 'JobMate AI | Resume Review' },
+    { name: 'description', content: 'In-depth ATS recruiter feedback, FAANG readiness analysis, and custom roadmaps.' },
 ])
 
-const Resume = () => {
-    const { fs, ai, kv } = usePuterStore();
-    const { id } = useParams();
-    const { addResumeVersion } = useResumeStore();
+interface ResumeVersion {
+    id: string;
+    createdAt: string;
+    pdfUrl: string;
+    imageUrl: string;
+    feedback: any;
+}
 
-    // Resume Data State
+interface ResumeData {
+    id: string;
+    pdfUrl: string;
+    imageUrl: string;
+    companyName: string;
+    jobTitle: string;
+    jobDescription: string;
+    feedback: any;
+    extractedText?: string;
+    createdAt?: string;
+    fileName?: string;
+    versions?: ResumeVersion[];
+}
+
+const Resume = () => {
+    const { id } = useParams();
+    const navigate = useNavigate();
+    const { user, isAuthenticated } = useAuthStore();
+
+    // Core State
     const [resumeData, setResumeData] = useState<ResumeData | null>(null);
     const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
     const [isUploading, setIsUploading] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [versionToDelete, setVersionToDelete] = useState<string | null>(null);
 
-    // Display State
-    const [imageUrl, setImageUrl] = useState('');
-    const [resumeUrl, setResumeUrl] = useState('');
+    // Media Display URLs
+    const [imageUrl, setImageUrl] = useState("");
+    const [resumeUrl, setResumeUrl] = useState("");
     const [feedback, setFeedback] = useState<any>(null);
 
-    // Input Ref
+    // Inline Job Editing Form State
+    const [isEditing, setIsEditing] = useState(false);
+    const [editedCompany, setEditedCompany] = useState("");
+    const [editedTitle, setEditedTitle] = useState("");
+    const [editedDescription, setEditedDescription] = useState("");
+
+    // File Input Ref
     const fileInputRef = useRef<HTMLInputElement>(null);
 
+    // Load Resume Data on Mount/Auth Shift
     useEffect(() => {
         const loadResume = async () => {
-            const resumeEntry = await kv.get(`resume:${id}`);
-
-            let data: ResumeData | null = null;
-
-            if (resumeEntry) {
-                data = JSON.parse(resumeEntry) as ResumeData;
-            } else {
-                try {
-                    const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000';
-                    const resp = await fetch(`${BACKEND_URL}/api/admin/resumes/${id}`);
-                    if (resp.ok) {
-                        const json = await resp.json();
-                        const item = json.resume;
-                        data = {
-                            id: item.id,
-                            resumePath: item.resume_path,
-                            imagePath: item.image_path,
-                            companyName: item.company_name,
-                            jobTitle: item.job_title,
-                            jobDescription: item.job_description,
-                            feedback: item.feedback,
-                            createdAt: item.created_at,
-                        } as ResumeData;
-                    }
-                } catch {
-                    data = null;
-                }
-            }
-
-            if (!data) return;
-
-            setResumeData(data);
-            setSelectedVersionId(data.id); // Default to main resume
-
-            // Initial load
-            loadVersionAssets(data.resumePath, data.imagePath, data.feedback);
-        }
-
-        loadResume();
-    }, [id]);
-
-    const loadVersionAssets = async (rPath: string, iPath: string, fb: any) => {
-        // Render feedback immediately for snappy UX
-        if (fb && typeof fb === 'object' && 'overall_ats_score' in fb) {
-            setFeedback(normalizeBackendAnalysis(fb));
-        } else {
-            setFeedback(fb);
-        }
-
-        // Defer PDF/image loading to background - don't block render
-        setTimeout(async () => {
+            if (!id) return;
+            
             try {
-                const [resumeBlob, imageBlob] = await Promise.all([
-                    fs.read(rPath),
-                    fs.read(iPath),
-                ]);
+                if (isAuthenticated && user) {
+                    // Logged-in Flow: Fetch from Firestore
+                    const docRef = doc(db, "resumes", id);
+                    const docSnap = await getDoc(docRef);
+                    if (docSnap.exists()) {
+                        const data = docSnap.data() as ResumeData;
+                        setResumeData(data);
+                        setSelectedVersionId(data.id);
+                        
+                        // Seed editing values
+                        setEditedCompany(data.companyName || "");
+                        setEditedTitle(data.jobTitle || "");
+                        setEditedDescription(data.jobDescription || "");
 
-                if (resumeBlob) {
-                    const pdfBlob = new Blob([resumeBlob], { type: 'application/pdf' });
-                    setResumeUrl(URL.createObjectURL(pdfBlob));
+                        // Fall back to local IndexedDB assets if cloud URLs are empty
+                        let pUrl = data.pdfUrl;
+                        let iUrl = data.imageUrl;
+                        if (!pUrl || !iUrl) {
+                            const cachedAssets = await getGuestAssets(id);
+                            if (cachedAssets) {
+                                pUrl = URL.createObjectURL(cachedAssets.pdfBlob);
+                                iUrl = URL.createObjectURL(cachedAssets.pngBlob);
+                            }
+                        }
+
+                        loadVersionAssets(pUrl, iUrl, data.feedback, false);
+                        return;
+                    }
                 }
+                
+                // Guest / Fallback Flow: Fetch from LocalStorage summary list
+                const guestResumes = JSON.parse(localStorage.getItem("jobmate:guest_resumes") || "[]");
+                const localSummary = guestResumes.find((r: any) => r.id === id);
+                
+                if (localSummary) {
+                    // Populate basic skeleton metadata
+                    const localData: ResumeData = {
+                        id: localSummary.id,
+                        pdfUrl: "",
+                        imageUrl: "",
+                        companyName: localSummary.companyName || "",
+                        jobTitle: localSummary.jobTitle || "",
+                        jobDescription: localSummary.jobDescription || "",
+                        fileName: localSummary.fileName || "resume.pdf",
+                        createdAt: localSummary.createdAt,
+                        // We only show the overall ATS score to guests!
+                        feedback: {
+                            overall_ats_score: localSummary.overallScore || 0,
+                            overallScore: localSummary.overallScore || 0
+                        }
+                    };
+                    
+                    setResumeData(localData);
+                    setSelectedVersionId(localData.id);
+                    setEditedCompany(localData.companyName);
+                    setEditedTitle(localData.jobTitle);
+                    setEditedDescription(localData.jobDescription);
 
-                if (imageBlob) {
-                    setImageUrl(URL.createObjectURL(imageBlob));
+                    // Load PDF and PNG preview blobs from local IndexedDB (100% Free!)
+                    const cachedAssets = await getGuestAssets(id);
+                    if (cachedAssets) {
+                        const localPdf = URL.createObjectURL(cachedAssets.pdfBlob);
+                        const localImg = URL.createObjectURL(cachedAssets.pngBlob);
+                        loadVersionAssets(localPdf, localImg, localData.feedback, true);
+                    }
                 }
             } catch (err) {
-                console.error('Failed to load assets:', err);
+                console.error("Error loading resume details:", err);
             }
-        }, 0);
+        };
+
+        loadResume();
+    }, [id, isAuthenticated, user]);
+
+    const loadVersionAssets = (pUrl: string, iUrl: string, fb: any, isLocalBlob = false) => {
+        setImageUrl(iUrl);
+        setResumeUrl(pUrl);
+
+        if (isAuthenticated) {
+            // Logged-in: Render rich normalized AI analysis
+            if (fb && typeof fb === "object" && "overall_ats_score" in fb) {
+                setFeedback(normalizeBackendAnalysis(fb));
+            } else {
+                setFeedback(fb);
+            }
+        } else {
+            // Guest: DevTools-Proof Lock! Load fake placeholders under blur
+            const guestScore = fb?.overall_ats_score || fb?.overallScore || 0;
+            setFeedback({
+                overallScore: guestScore,
+                ATS: {
+                    score: guestScore,
+                    tips: [
+                        "Create a free account to unlock your complete ATS suggestions list.",
+                        "Recruiter evaluation and match analysis requires email sign-up.",
+                        "Register now to pinpoint exactly why you aren't passing resume screening."
+                    ]
+                },
+                toneAndStyle: {
+                    score: 0,
+                    tips: ["Create a free account to view in-depth tone suggestions."]
+                },
+                content: {
+                    score: 0,
+                    tips: ["Create a free account to unlock section rewrite guidelines."]
+                },
+                structure: {
+                    score: 0,
+                    tips: ["Create a free account to audit your document format."]
+                },
+                skills: {
+                    score: 0,
+                    tips: ["Create a free account to view core skills gap matching."]
+                },
+                recruiterImpactScore: 0,
+                technicalStrengthScore: 0,
+                faangReadinessScore: 0
+            });
+        }
     };
 
     const handleVersionChange = async (verId: string) => {
         if (!resumeData) return;
         setSelectedVersionId(verId);
 
+        let pUrl = "";
+        let iUrl = "";
+        let fb: any = null;
+
         if (verId === resumeData.id) {
-            await loadVersionAssets(resumeData.resumePath, resumeData.imagePath, resumeData.feedback);
+            pUrl = resumeData.pdfUrl;
+            iUrl = resumeData.imageUrl;
+            fb = resumeData.feedback;
         } else if (resumeData.versions) {
             const ver = resumeData.versions.find(v => v.id === verId);
             if (ver) {
-                await loadVersionAssets(ver.resumePath, ver.imagePath, ver.feedback);
+                pUrl = ver.pdfUrl;
+                iUrl = ver.imageUrl;
+                fb = ver.feedback;
             }
+        }
+
+        if (fb) {
+            if (!pUrl || !iUrl) {
+                const cachedAssets = await getGuestAssets(verId);
+                if (cachedAssets) {
+                    pUrl = URL.createObjectURL(cachedAssets.pdfBlob);
+                    iUrl = URL.createObjectURL(cachedAssets.pngBlob);
+                }
+            }
+            loadVersionAssets(pUrl, iUrl, fb, !isAuthenticated);
         }
     };
 
@@ -128,97 +231,198 @@ const Resume = () => {
         fileInputRef.current?.click();
     };
 
+    // Upload and analyze a new version (+ Test Improved Resume)
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file || !resumeData) return;
 
         setIsUploading(true);
+        const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || "http://localhost:8000";
+        
         try {
-            // 1. Upload File
-            const uploadedFile = await fs.upload([file]);
-            if (!uploadedFile) throw new Error("Failed to upload PDF");
-
-            // 2. Convert to Image
-            const imageFile = await convertPdfToImage(file);
-            if (!imageFile.file) throw new Error("Failed to convert PDF to image");
-            const uploadedImage = await fs.upload([imageFile.file]);
-            if (!uploadedImage) throw new Error("Failed to upload image asset");
-
-            // 3. Call backend parser
-            const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || 'http://localhost:8000';
+            // 1. Call Backend parser
             const formData = new FormData();
-            formData.append('file', file);
-            formData.append('job_title', resumeData.jobTitle || '');
-            formData.append('job_description', resumeData.jobDescription || '');
+            formData.append("file", file);
+            formData.append("job_title", resumeData.jobTitle || "");
+            formData.append("job_description", resumeData.jobDescription || "");
 
             const parseResp = await fetch(`${BACKEND_URL}/api/parse`, {
-                method: 'POST',
+                method: "POST",
                 body: formData,
             });
-            if (!parseResp.ok) throw new Error("Failed to parse resume content");
+            if (!parseResp.ok) throw new Error("Failed to parse the new resume version.");
             const parseJson = await parseResp.json();
             const parsed = parseJson.parsed;
 
-            // 4. Compute Match on Backend
+            // 2. Call backend Match engine
             const matchResp = await fetch(`${BACKEND_URL}/api/match`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    resume_text: parsed.full_text || '',
-                    job_title: resumeData.jobTitle || '',
-                    job_description: resumeData.jobDescription || '',
-                    resume_skills: parsed.skills || [],
+                    resume_text: parsed.full_text || "",
+                    job_title: resumeData.jobTitle || "",
+                    job_description: resumeData.jobDescription || "",
+                    resume_skills: [],
                 }),
             });
-            if (!matchResp.ok) throw new Error("Failed to compute matching scores");
+            if (!matchResp.ok) throw new Error("Failed to score the new resume version.");
             const analysis = await matchResp.json();
+            const legacyFeedback = normalizeBackendAnalysis(analysis);
 
-            // 5. Save Version in Puter KV & DB
-            await addResumeVersion(resumeData.id, file, analysis, uploadedFile.path, uploadedImage.path);
+            // 3. Convert page 1 of PDF to preview PNG
+            const imageFile = await convertPdfToImage(file);
+            if (!imageFile.file) throw new Error("Failed to convert PDF to visual image.");
 
-            // Import to backend SQL database for persistence
-            try {
-                await fetch(`${BACKEND_URL}/api/compat/import`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        id: resumeData.id,
-                        resumePath: uploadedFile.path,
-                        imagePath: uploadedImage.path,
-                        companyName: resumeData.companyName,
-                        jobTitle: resumeData.jobTitle,
-                        jobDescription: resumeData.jobDescription,
-                        feedback: analysis,
-                    }),
+            if (isAuthenticated && user) {
+                // Logged-in flow: Cache version files locally in IndexedDB & update Firestore parent document
+                const versionId = generateUUID();
+                
+                await saveGuestAssets(versionId, file, imageFile.file);
+
+                const newVersion: ResumeVersion = {
+                    id: versionId,
+                    createdAt: new Date().toISOString(),
+                    pdfUrl: "",
+                    imageUrl: "",
+                    feedback: analysis
+                };
+
+                const currentVersions = resumeData.versions || [];
+                const updatedVersions = [...currentVersions, newVersion];
+
+                const docRef = doc(db, "resumes", resumeData.id);
+                await updateDoc(docRef, {
+                    versions: updatedVersions
                 });
-            } catch (compatErr) {
-                console.error("Compat sync failed", compatErr);
-            }
 
-            // 6. Refresh Data
-            const updatedResumeEntry = await kv.get(`resume:${id}`);
-            if (updatedResumeEntry) {
-                const updatedData = JSON.parse(updatedResumeEntry) as ResumeData;
+                // Update local state
+                const updatedData = { ...resumeData, versions: updatedVersions };
                 setResumeData(updatedData);
+                setSelectedVersionId(versionId);
 
-                // Switch to new version (last one)
-                if (updatedData.versions && updatedData.versions.length > 0) {
-                    const latest = updatedData.versions[updatedData.versions.length - 1];
-                    setSelectedVersionId(latest.id);
-                    await loadVersionAssets(latest.resumePath, latest.imagePath, latest.feedback);
+                // Render immediately from local blobs!
+                const localPdf = URL.createObjectURL(file);
+                const localImg = URL.createObjectURL(imageFile.file);
+                loadVersionAssets(localPdf, localImg, analysis, false);
+            } else {
+                // Guest flow: Trigger register lock alert!
+                alert("To test multiple custom-tailored resume versions and compare scores, please create a free account!");
+                navigate(`/auth?next=/resume/${resumeData.id}`);
+            }
+        } catch (err: any) {
+            console.error(err);
+            alert(err?.message || "Failed to analyze new version.");
+        } finally {
+            setIsUploading(false);
+        }
+    };
+
+    // Save and Re-Analyze Inline edited job targets
+    const handleSaveAndReAnalyze = async () => {
+        if (!resumeData) return;
+
+        setIsUploading(true);
+        const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || "http://localhost:8000";
+
+        try {
+            // Read pre-saved extractedText
+            let resumeText = resumeData.extractedText || "";
+
+            // If text is not in memory (guest fallback), read from IndexedDB file and parse it
+            if (!resumeText) {
+                const assets = await getGuestAssets(resumeData.id);
+                if (assets) {
+                    const parseForm = new FormData();
+                    parseForm.append("file", assets.pdfBlob, "resume.pdf");
+                    const parseResp = await fetch(`${BACKEND_URL}/api/parse`, {
+                        method: "POST",
+                        body: parseForm,
+                    });
+                    if (parseResp.ok) {
+                        const json = await parseResp.json();
+                        resumeText = json.parsed.full_text;
+                    }
                 }
             }
 
-        } catch (err) {
+            if (!resumeText) {
+                throw new Error("Unable to retrieve original resume text for re-scoring.");
+            }
+
+            // Call Backend Match Engine with new Job Targets
+            const matchResp = await fetch(`${BACKEND_URL}/api/match`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    resume_text: resumeText,
+                    job_title: editedTitle,
+                    job_description: editedDescription,
+                    resume_skills: [],
+                }),
+            });
+
+            if (!matchResp.ok) throw new Error("Failed to re-score matching requirements.");
+            const analysis = await matchResp.json();
+            const legacyFeedback = normalizeBackendAnalysis(analysis);
+
+            if (isAuthenticated && user) {
+                // Logged-in: Update Firestore
+                const docRef = doc(db, "resumes", resumeData.id);
+                await updateDoc(docRef, {
+                    companyName: editedCompany,
+                    jobTitle: editedTitle,
+                    jobDescription: editedDescription,
+                    overallScore: legacyFeedback.overallScore,
+                    feedback: legacyFeedback
+                });
+
+                const updatedData: ResumeData = {
+                    ...resumeData,
+                    companyName: editedCompany,
+                    jobTitle: editedTitle,
+                    jobDescription: editedDescription,
+                    feedback: analysis
+                };
+                setResumeData(updatedData);
+                loadVersionAssets(resumeData.pdfUrl, resumeData.imageUrl, analysis, false);
+            } else {
+                // Guest: Update LocalStorage list overall score & targets
+                const guestResumes = JSON.parse(localStorage.getItem("jobmate:guest_resumes") || "[]");
+                const index = guestResumes.findIndex((r: any) => r.id === resumeData.id);
+                
+                if (index !== -1) {
+                    guestResumes[index].companyName = editedCompany;
+                    guestResumes[index].jobTitle = editedTitle;
+                    guestResumes[index].jobDescription = editedDescription;
+                    guestResumes[index].overallScore = legacyFeedback.overallScore;
+                    localStorage.setItem("jobmate:guest_resumes", JSON.stringify(guestResumes));
+                }
+
+                const updatedData: ResumeData = {
+                    ...resumeData,
+                    companyName: editedCompany,
+                    jobTitle: editedTitle,
+                    jobDescription: editedDescription,
+                    feedback: {
+                        overall_ats_score: legacyFeedback.overallScore,
+                        overallScore: legacyFeedback.overallScore
+                    }
+                };
+                setResumeData(updatedData);
+                loadVersionAssets(resumeUrl, imageUrl, updatedData.feedback, true);
+            }
+
+            setIsEditing(false);
+        } catch (err: any) {
             console.error(err);
-            alert("Failed to analyze new version: " + (err instanceof Error ? err.message : String(err)));
+            alert(err?.message || "Failed to update match targets.");
         } finally {
             setIsUploading(false);
         }
     };
 
     return (
-        <main className="!pt-0">
+        <main className="!pt-0 min-h-screen pb-12">
             <input
                 type="file"
                 ref={fileInputRef}
@@ -227,9 +431,10 @@ const Resume = () => {
                 accept=".pdf"
             />
 
-            <nav className="resume-nav flex justify-between items-center">
-                <Link to="/" className="back-button">
-                    <img src="/icons/back.svg" alt="logo" className="w-2.5 h-2.5" />
+            {/* Navigation Header */}
+            <nav className="resume-nav flex justify-between items-center px-8 py-4 bg-white border-b border-gray-100 sticky top-0 z-40">
+                <Link to="/" className="back-button flex items-center gap-2 hover:opacity-80 transition-opacity">
+                    <img src="/icons/back.svg" alt="Back" className="w-2.5 h-2.5" />
                     <span className="text-gray-800 text-sm font-semibold">Back to Home</span>
                 </Link>
 
@@ -238,7 +443,7 @@ const Resume = () => {
                         <div className="flex bg-gray-100 p-1 rounded-lg">
                             <button
                                 onClick={() => handleVersionChange(resumeData.id)}
-                                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${selectedVersionId === resumeData.id ? 'bg-white shadow text-blue-600' : 'text-gray-500 hover:text-gray-900'}`}
+                                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${selectedVersionId === resumeData.id ? 'bg-white shadow text-blue-600' : 'text-gray-500 hover:text-gray-900'}`}
                             >
                                 V1 (Original)
                             </button>
@@ -246,7 +451,7 @@ const Resume = () => {
                                 <button
                                     key={v.id}
                                     onClick={() => handleVersionChange(v.id)}
-                                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${selectedVersionId === v.id ? 'bg-white shadow text-blue-600' : 'text-gray-500 hover:text-gray-900'}`}
+                                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all cursor-pointer ${selectedVersionId === v.id ? 'bg-white shadow text-blue-600' : 'text-gray-500 hover:text-gray-900'}`}
                                 >
                                     V{idx + 2}
                                 </button>
@@ -254,14 +459,14 @@ const Resume = () => {
                         </div>
                     )}
 
-                    {resumeData && selectedVersionId !== resumeData.id && (
+                    {resumeData && selectedVersionId !== resumeData.id && isAuthenticated && (
                         <button
                             onClick={() => {
                                 setVersionToDelete(selectedVersionId);
                                 setShowDeleteConfirm(true);
                             }}
-                            className="bg-red-50 text-red-600 px-4 py-2 rounded-full text-sm font-medium hover:bg-red-100 transition-colors flex items-center gap-2"
-                            title="Delete this version"
+                            className="bg-red-50 text-red-600 px-4 py-2 rounded-full text-sm font-semibold hover:bg-red-100 transition-colors flex items-center gap-2 cursor-pointer"
+                            title="Delete version"
                         >
                             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -272,12 +477,12 @@ const Resume = () => {
                     <button
                         onClick={handleUploadClick}
                         disabled={isUploading}
-                        className="bg-black text-white px-4 py-2 rounded-full text-sm font-medium hover:bg-gray-800 transition-colors flex items-center gap-2"
+                        className="bg-black text-white px-4 py-2 rounded-full text-sm font-semibold hover:bg-gray-800 transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50"
                     >
                         {isUploading ? (
                             <>
                                 <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
-                                Analyzing...
+                                Re-Scoring...
                             </>
                         ) : (
                             <>
@@ -288,60 +493,125 @@ const Resume = () => {
                 </div>
             </nav>
 
+            {/* Target Job Target Cards & Editor */}
             {resumeData && (
-                <div className="mx-8 my-4 p-6 bg-white/70 backdrop-blur-md border border-gray-100 rounded-2xl shadow-sm flex flex-col gap-4 animate-in slide-in-from-top duration-700">
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div className="flex items-center gap-4">
-                            <div className="bg-blue-50 text-blue-600 px-4 py-2 rounded-xl font-bold text-xs border border-blue-100/50 uppercase tracking-wide">
-                                Target Company
-                            </div>
-                            <span className="text-xl font-extrabold text-gray-900">
-                                {resumeData.companyName || 'Not Specified'}
-                            </span>
-                        </div>
-                        <div className="flex items-center gap-4">
-                            <div className="bg-purple-50 text-purple-600 px-4 py-2 rounded-xl font-bold text-xs border border-purple-100/50 uppercase tracking-wide">
-                                Target Job Title
-                            </div>
-                            <span className="text-xl font-extrabold text-gray-900">
-                                {resumeData.jobTitle || 'Not Specified'}
-                            </span>
-                        </div>
-                    </div>
-                    {resumeData.jobDescription && (
-                        <div className="border-t border-gray-100 pt-4">
-                            <details className="group">
-                                <summary className="flex justify-between items-center font-semibold text-gray-700 cursor-pointer list-none select-none">
+                <div className="mx-8 my-4 p-6 bg-white/80 backdrop-blur-md border border-gray-100 rounded-2xl shadow-sm flex flex-col gap-4 animate-in slide-in-from-top duration-500">
+                    {!isEditing ? (
+                        <>
+                            <div className="flex flex-wrap items-center justify-between gap-4">
+                                <div className="flex flex-wrap items-center gap-6">
                                     <div className="flex items-center gap-2">
-                                        <span className="bg-emerald-50 text-emerald-600 px-3 py-1 rounded-lg text-xs font-bold border border-emerald-100/50 uppercase tracking-wider">
-                                            Job Description (JD)
-                                        </span>
-                                        <span className="text-xs text-gray-400 font-normal group-open:hidden">
-                                            (Click to expand and view)
+                                        <div className="bg-blue-50 text-blue-600 px-3 py-1 rounded-lg font-extrabold text-[10px] uppercase border border-blue-100/50 tracking-wider">
+                                            Target Company
+                                        </div>
+                                        <span className="text-lg font-bold text-gray-900">
+                                            {resumeData.companyName || 'Not Specified'}
                                         </span>
                                     </div>
-                                    <span className="transition group-open:rotate-180 text-gray-500">
-                                        <svg fill="none" height="20" name="angle-down" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" viewBox="0 0 24 24" width="20"><path d="M6 9l6 6 6-6"></path></svg>
-                                    </span>
-                                </summary>
-                                <div className="text-gray-600 text-sm mt-3 leading-relaxed whitespace-pre-line bg-gray-50/50 p-4 rounded-xl border border-gray-100 max-h-60 overflow-y-auto">
-                                    {resumeData.jobDescription}
+                                    <div className="flex items-center gap-2">
+                                        <div className="bg-purple-50 text-purple-600 px-3 py-1 rounded-lg font-extrabold text-[10px] uppercase border border-purple-100/50 tracking-wider">
+                                            Target Role
+                                        </div>
+                                        <span className="text-lg font-bold text-gray-900">
+                                            {resumeData.jobTitle || 'Not Specified'}
+                                        </span>
+                                    </div>
                                 </div>
-                            </details>
+                                <button
+                                    onClick={() => setIsEditing(true)}
+                                    className="bg-gray-50 text-gray-700 hover:bg-gray-100 hover:text-black border border-gray-200/50 px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                                >
+                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                    </svg>
+                                    Edit Target
+                                </button>
+                            </div>
+                            {resumeData.jobDescription && (
+                                <div className="border-t border-gray-100/70 pt-4">
+                                    <details className="group">
+                                        <summary className="flex justify-between items-center font-semibold text-gray-700 cursor-pointer list-none select-none">
+                                            <div className="flex items-center gap-2">
+                                                <span className="bg-emerald-50 text-emerald-600 px-3 py-1 rounded-lg text-[10px] font-extrabold border border-emerald-100/50 uppercase tracking-widest">
+                                                    Job Description (JD)
+                                                </span>
+                                                <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider group-open:hidden">
+                                                    (Click to Expand)
+                                                </span>
+                                            </div>
+                                            <span className="transition group-open:rotate-180 text-gray-500">
+                                                <svg fill="none" height="16" name="angle-down" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" viewBox="0 0 24 24" width="16"><path d="M6 9l6 6 6-6"></path></svg>
+                                            </span>
+                                        </summary>
+                                        <div className="text-gray-600 text-sm mt-3 leading-relaxed whitespace-pre-line bg-gray-50/50 p-4 rounded-xl border border-gray-100 max-h-40 overflow-y-auto font-medium">
+                                            {resumeData.jobDescription}
+                                        </div>
+                                    </details>
+                                </div>
+                            )}
+                        </>
+                    ) : (
+                        <div className="flex flex-col gap-4 animate-in fade-in duration-300">
+                            <div className="flex flex-wrap gap-4">
+                                <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
+                                    <label className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest">Target Company</label>
+                                    <input 
+                                        type="text" 
+                                        value={editedCompany} 
+                                        onChange={(e) => setEditedCompany(e.target.value)} 
+                                        className="w-full px-4 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-black bg-gray-50/50"
+                                    />
+                                </div>
+                                <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
+                                    <label className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest">Target Job Title</label>
+                                    <input 
+                                        type="text" 
+                                        value={editedTitle} 
+                                        onChange={(e) => setEditedTitle(e.target.value)} 
+                                        className="w-full px-4 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-black bg-gray-50/50"
+                                    />
+                                </div>
+                            </div>
+                            <div className="flex flex-col gap-1.5">
+                                <label className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest">Job Description requirements</label>
+                                <textarea 
+                                    rows={4} 
+                                    value={editedDescription} 
+                                    onChange={(e) => setEditedDescription(e.target.value)} 
+                                    className="w-full px-4 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-black bg-gray-50/50 resize-none"
+                                />
+                            </div>
+                            <div className="flex justify-end gap-3 border-t border-gray-100 pt-3">
+                                <button
+                                    onClick={() => setIsEditing(false)}
+                                    className="px-4 py-2 text-xs font-bold text-gray-500 hover:text-black hover:bg-gray-50 rounded-xl transition-all cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    onClick={handleSaveAndReAnalyze}
+                                    disabled={isUploading}
+                                    className="bg-black text-white px-5 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer hover:bg-gray-800 active:scale-95 disabled:opacity-50"
+                                >
+                                    {isUploading ? "Re-Scoring..." : "Save & Re-Analyze"}
+                                </button>
+                            </div>
                         </div>
                     )}
                 </div>
             )}
 
-            <div className="flex flex-row w-full max-lg:flex-col-reverse">
-                <section className="feedback-section bg-[url('/images/bg-small.svg') bg-cover h-[100vh] sticky top-0 items-center justify-center">
+            {/* Resume visual preview & locking feedback */}
+            <div className="flex flex-row w-full max-lg:flex-col">
+                {/* PDF Left Visual Column */}
+                <section className="feedback-section bg-[url('/images/bg-small.svg')] bg-cover h-[90vh] max-lg:h-[70vh] sticky max-lg:relative top-20 flex items-center justify-center p-6 border-r border-gray-100 max-lg:border-r-0 max-lg:border-b">
                     {imageUrl && resumeUrl ? (
-                        <div className="animate-in fade-in duration-1000 gradient-border max-sm:m-0 h-[90%] max-wxl:h-fit w-fit">
-                            <a href={resumeUrl} target="_blank" rel="noopener noreferrer">
+                        <div className="animate-in fade-in duration-700 gradient-border max-sm:m-0 h-full max-w-xl shadow-md rounded-2xl overflow-hidden bg-white">
+                            <a href={resumeUrl} target="_blank" rel="noopener noreferrer" className="block h-full cursor-zoom-in">
                                 <img
                                     src={imageUrl}
-                                    className="w-full h-full object-contain rounded-2xl"
-                                    title="resume"
+                                    className="w-full h-full object-contain hover:scale-[1.01] transition-transform duration-300"
+                                    alt="Resume page preview"
                                 />
                             </a>
                         </div>
@@ -349,38 +619,98 @@ const Resume = () => {
                         <ResumeSkeleton />
                     )}
                 </section>
-                <section className="feedback-section">
-                    <h2 className="text-4xl !text-black font-bold">Resume Review</h2>
+
+                {/* Right Feedback Details Column with conditional premium blurs */}
+                <section className="feedback-section flex-grow p-8 relative min-w-[50%] max-w-[60%] max-lg:max-w-full">
+                    <h2 className="text-3xl font-extrabold text-gray-900 mb-6">Expert Recruitment Analysis</h2>
+                    
                     {feedback ? (
-                        <div className="flex flex-col gap-8 animate-in fade-in duration-1000">
+                        <div className="relative flex flex-col gap-8 animate-in fade-in duration-500">
+                            {/* Summary tab is visible (Free Tier) */}
                             <Summary feedback={feedback} />
-                            <ATS 
-                                score={feedback.ATS.score || 0} 
-                                suggestions={feedback.ATS.tips || []} 
-                                recruiterImpactScore={feedback.recruiterImpactScore}
-                                technicalStrengthScore={feedback.technicalStrengthScore}
-                                faangReadinessScore={feedback.faangReadinessScore}
-                            />
-                            <Details feedback={feedback} />
+                            
+                            {/* All detailed metrics: Blurred & overlay-locked for guests */}
+                            <div className="relative">
+                                {/* Conditional Lock Glassmorphic Overlay for Guests */}
+                                {!isAuthenticated && (
+                                    <div className="absolute inset-0 z-30 flex items-start justify-center pt-24 bg-white/40 backdrop-blur-[10px] rounded-2xl border border-white/20">
+                                        <div className="bg-white/95 border border-gray-100 shadow-2xl p-8 rounded-2xl text-center max-w-sm w-full mx-4 flex flex-col items-center gap-4 animate-in zoom-in-95 duration-500">
+                                            <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center shadow-inner animate-bounce">
+                                                <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                                </svg>
+                                            </div>
+                                            
+                                            <div className="flex flex-col gap-1">
+                                                <h3 className="text-lg font-extrabold text-gray-900">Unlock Detailed Audit</h3>
+                                                <p className="text-xs font-semibold text-gray-500">
+                                                    Create a free account to unlock FAANG hiring metrics, comprehensive skills gap analysis, and tailored career roadmaps.
+                                                </p>
+                                            </div>
+
+                                            <div className="w-full flex flex-col gap-2 text-left border-y border-gray-100 py-3 my-1">
+                                                <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+                                                    <span className="text-green-500">✓</span> 30+ Actionable rewrite suggestions
+                                                </div>
+                                                <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+                                                    <span className="text-green-500">✓</span> Custom step-by-step career roadmap
+                                                </div>
+                                                <div className="flex items-center gap-2 text-xs font-bold text-gray-600">
+                                                    <span className="text-green-500">✓</span> Precise core and tech skills mapping
+                                                </div>
+                                            </div>
+
+                                            <Link 
+                                                to={`/auth?next=/resume/${id}`}
+                                                className="primary-button w-full font-extrabold text-xs py-3 flex items-center justify-center gap-2 hover:scale-[1.01] transition-transform"
+                                            >
+                                                Log In / Sign Up
+                                            </Link>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Underneath blurred panel populated with dummy data (DevTools-Proof!) */}
+                                <div className={`flex flex-col gap-8 ${!isAuthenticated ? "select-none pointer-events-none filter blur-[12px] opacity-70" : ""}`}>
+                                    <ATS 
+                                        score={feedback.ATS.score || 0} 
+                                        suggestions={feedback.ATS.tips || []} 
+                                        recruiterImpactScore={feedback.recruiterImpactScore}
+                                        technicalStrengthScore={feedback.technicalStrengthScore}
+                                        faangReadinessScore={feedback.faangReadinessScore}
+                                    />
+                                    <Details feedback={feedback} />
+                                </div>
+                            </div>
                         </div>
                     ) : (
                         <FeedbackSkeleton />
                     )}
                 </section>
             </div>
+
+            {/* Confirm Version Deletion */}
             <ConfirmDialog
                 isOpen={showDeleteConfirm}
-                title="Delete Version"
-                message="Are you sure you want to delete this version? This action cannot be undone."
+                title="Delete Resume Version"
+                message="Are you sure you want to delete this resume version? This action cannot be undone."
                 onConfirm={async () => {
-                    if (versionToDelete && resumeData) {
-                        await useResumeStore.getState().deleteResumeVersion(resumeData.id, versionToDelete);
-                        const updated = await kv.get(`resume:${id}`);
-                        if (updated) {
-                            const parsed = JSON.parse(updated);
-                            setResumeData(parsed);
-                            setSelectedVersionId(parsed.id);
-                            await loadVersionAssets(parsed.resumePath, parsed.imagePath, parsed.feedback);
+                    if (versionToDelete && resumeData && isAuthenticated) {
+                        try {
+                            const currentVersions = resumeData.versions || [];
+                            const updatedVersions = currentVersions.filter(v => v.id !== versionToDelete);
+                            
+                            const docRef = doc(db, "resumes", resumeData.id);
+                            await updateDoc(docRef, {
+                                versions: updatedVersions
+                            });
+
+                            const updatedData = { ...resumeData, versions: updatedVersions };
+                            setResumeData(updatedData);
+                            setSelectedVersionId(updatedData.id);
+                            loadVersionAssets(updatedData.pdfUrl, updatedData.imageUrl, updatedData.feedback, false);
+                        } catch (err) {
+                            console.error("Delete version error:", err);
                         }
                     }
                     setShowDeleteConfirm(false);
@@ -390,4 +720,5 @@ const Resume = () => {
         </main>
     )
 }
-export default Resume
+
+export default Resume;

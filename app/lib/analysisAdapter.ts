@@ -24,7 +24,17 @@ type BackendAnalysis = {
 
 const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
 
-const scoreTip = (type: 'good' | 'improve', tip: string, explanation: string) => ({ type, tip, explanation })
+const scoreTip = (type: 'good' | 'improve', rawTip: string, fallbackExplanation: string) => {
+  if (rawTip.includes(" 💡 ")) {
+    const parts = rawTip.split(" 💡 ");
+    return {
+      type,
+      tip: parts[0].trim(),
+      explanation: "💡 " + parts[1].trim()
+    };
+  }
+  return { type, tip: rawTip, explanation: fallbackExplanation };
+};
 
 export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | undefined): Feedback => {
   const overallRaw = analysis?.overall_ats_score ?? 0

@@ -1,29 +1,38 @@
 import { useNavigate } from "react-router";
 import ScoreCircle from "~/components/ScoreCircle";
-import { useEffect, useState } from "react";
-import { usePuterStore } from "~/lib/puter";
-import { useResumeStore } from "~/lib/resumeStore";
+import { useState } from "react";
+import { useResumeStore, type ResumeData } from "~/lib/resumeStore";
 import ConfirmDialog from "./ConfirmDialog";
+import { useAuthStore } from "~/lib/authStore";
+import { getGuestAssets } from "~/lib/indexedDb";
+import { useEffect } from "react";
 
-const ResumeCard = ({ resume: { id, companyName, jobTitle, feedback, imagePath } }: { resume: Resume }) => {
+const ResumeCard = ({ resume }: { resume: ResumeData }) => {
     const navigate = useNavigate();
-    const { fs } = usePuterStore();
+    const { isAuthenticated } = useAuthStore();
     const { deleteResume, loadResumes } = useResumeStore();
-    const [resumeUrl, setResumeUrl] = useState('');
+    const [resumeUrl, setResumeUrl] = useState("");
     const [showDeleteDialog, setShowDeleteDialog] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    useEffect(() => {
-        const loadResume = async () => {
-            if (!imagePath) return;
-            const blob = await fs.read(imagePath);
-            if (!blob) return;
-            let url = URL.createObjectURL(blob);
-            setResumeUrl(url);
-        }
+    const { id, companyName, jobTitle, feedback, imageUrl } = resume;
 
-        loadResume();
-    }, [imagePath]);
+    // Load image from IndexedDB fallback if local storage url is not seeded
+    useEffect(() => {
+        const loadPreview = async () => {
+            if (imageUrl) {
+                setResumeUrl(imageUrl);
+                return;
+            }
+
+            // Read visual preview from IndexedDB cache for both guest and authenticated users
+            const assets = await getGuestAssets(id);
+            if (assets) {
+                setResumeUrl(URL.createObjectURL(assets.pngBlob));
+            }
+        };
+        loadPreview();
+    }, [id, imageUrl]);
 
     const handleDeleteClick = (e: React.MouseEvent) => {
         e.preventDefault();
@@ -35,10 +44,9 @@ const ResumeCard = ({ resume: { id, companyName, jobTitle, feedback, imagePath }
         setIsDeleting(true);
         try {
             await deleteResume(id);
-            // Reload the resume list to ensure backend + KV are in sync
             await loadResumes();
         } catch (error) {
-            console.error('Delete failed:', error);
+            console.error("Delete failed:", error);
         } finally {
             setShowDeleteDialog(false);
             setIsDeleting(false);
@@ -47,7 +55,7 @@ const ResumeCard = ({ resume: { id, companyName, jobTitle, feedback, imagePath }
 
     return (
         <>
-            <div className="resume-card animate-in fade-in duration-1000 relative group cursor-pointer">
+            <div className="resume-card animate-in fade-in duration-500 relative group cursor-pointer">
                 <button
                     type="button"
                     onClick={handleDeleteClick}
@@ -74,7 +82,7 @@ const ResumeCard = ({ resume: { id, companyName, jobTitle, feedback, imagePath }
                         </div>
                     </div>
                     {resumeUrl && (
-                        <div className="gradient-border animate-in fade-in duration-1000">
+                        <div className="gradient-border animate-in fade-in duration-500">
                             <div className="w-full h-full">
                                 <img
                                     src={resumeUrl}
@@ -95,6 +103,7 @@ const ResumeCard = ({ resume: { id, companyName, jobTitle, feedback, imagePath }
                 onCancel={() => setShowDeleteDialog(false)}
             />
         </>
-    )
-}
-export default ResumeCard
+    );
+};
+
+export default ResumeCard;

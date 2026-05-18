@@ -11,3 +11,6 @@ backend/
 # venv
 /venv/
 /.venv/
+# 
+.env
+.env.local

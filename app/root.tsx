@@ -9,7 +9,7 @@ import {
 
 import type { Route } from "./+types/root";
 import "./app.css";
-import { usePuterStore } from "~/lib/puter";
+import { useAuthStore } from "~/lib/authStore";
 import Footer from "~/components/Footer";
 import { useEffect } from "react";
 
@@ -27,11 +27,12 @@ export const links: Route.LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const { init } = usePuterStore();
+  const initializeAuth = useAuthStore((state) => state.initializeAuth);
 
   useEffect(() => {
-    init()
-  }, [init]);
+    const unsubscribe = initializeAuth();
+    return () => unsubscribe();
+  }, [initializeAuth]);
 
   return (
     <html lang="en">
@@ -42,7 +43,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
       </head>
       <body>
-        <script src="https://js.puter.com/v2/"></script>
+
         <div className="flex flex-col min-h-screen">
           {children}
           <Footer />

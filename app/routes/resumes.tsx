@@ -1,8 +1,49 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import Navbar from "~/components/Navbar";
-import { useResumeStore, type ResumeData } from "~/lib/resumeStore";
-import { usePuterStore } from "~/lib/puter";
+import { useResumeStore } from "~/lib/resumeStore";
+import { useAuthStore } from "~/lib/authStore";
+import { getGuestAssets } from "~/lib/indexedDb";
+
+const ResumeThumbnail = ({ id, imageUrl }: { id: string; imageUrl?: string }) => {
+    const [thumbUrl, setThumbUrl] = useState("");
+
+    useEffect(() => {
+        const load = async () => {
+            if (imageUrl) {
+                setThumbUrl(imageUrl);
+                return;
+            }
+            const assets = await getGuestAssets(id);
+            if (assets) {
+                setThumbUrl(URL.createObjectURL(assets.pngBlob));
+            }
+        };
+        load();
+    }, [id, imageUrl]);
+
+    if (thumbUrl) {
+        return (
+            <img
+                src={thumbUrl}
+                alt="Resume visual preview"
+                className="w-full h-full object-cover object-top opacity-90 group-hover:opacity-100 transition-opacity duration-300"
+            />
+        );
+    }
+
+    return (
+        <div className="w-full h-full flex items-center justify-center text-gray-300 bg-gray-50">
+            <svg className="w-16 h-16" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <path d="M14 2v6h6" />
+                <path d="M16 13H8" />
+                <path d="M16 17H8" />
+                <path d="M10 9H8" />
+            </svg>
+        </div>
+    );
+};
 
 export function meta() {
     return [
@@ -13,48 +54,15 @@ export function meta() {
 
 export default function Resumes() {
     const { resumes, isLoading, error, loadResumes, deleteResume } = useResumeStore();
-    const { fs, puterReady } = usePuterStore();
+    const { isAuthenticated } = useAuthStore();
     const navigate = useNavigate();
 
-    // We need to resolve image blobs for thumbnails
-    const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
-
     useEffect(() => {
-        if (puterReady) {
-            loadResumes();
-        }
-    }, [puterReady, loadResumes]);
-
-    // Load thumbnails when resumes are loaded
-    useEffect(() => {
-        const loadImages = async () => {
-            const newThumbnails: Record<string, string> = {};
-
-            for (const resume of resumes) {
-                if (resume.imagePath && !thumbnails[resume.id]) {
-                    try {
-                        const blob = await fs.read(resume.imagePath);
-                        if (blob) {
-                            newThumbnails[resume.id] = URL.createObjectURL(blob);
-                        }
-                    } catch (e) {
-                        console.error("Failed to load thumbnail for", resume.id);
-                    }
-                }
-            }
-
-            if (Object.keys(newThumbnails).length > 0) {
-                setThumbnails(prev => ({ ...prev, ...newThumbnails }));
-            }
-        };
-
-        if (resumes.length > 0) {
-            loadImages();
-        }
-    }, [resumes, fs]);
+        loadResumes();
+    }, [isAuthenticated, loadResumes]);
 
     const handleDelete = async (e: React.MouseEvent, id: string) => {
-        e.preventDefault(); // Prevent navigation if clicking card
+        e.preventDefault(); 
         e.stopPropagation();
 
         if (confirm("Are you sure you want to delete this resume? This cannot be undone.")) {
@@ -63,20 +71,20 @@ export default function Resumes() {
     };
 
     return (
-        <main className="bg-[url('/images/bg-main.svg')] bg-cover min-h-screen flex flex-col">
+        <main className="bg-[url('/images/bg-main.svg')] bg-cover min-h-screen flex flex-col pb-12">
             <Navbar />
 
             <section className="container mx-auto px-6 py-12 flex-1 relative z-10 w-full max-w-[1850px]">
-                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-12">
+                <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6 mb-12 animate-in slide-in-from-top-4 duration-500">
                     <div>
                         <h1 className="text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-purple-600 mb-2">
                             My Resumes
                         </h1>
-                        <p className="text-gray-600 text-lg">
-                            Manage your uploaded resumes and analyses.
+                        <p className="text-gray-600 text-lg font-medium">
+                            Manage your uploaded resumes and match targets.
                         </p>
                     </div>
-                    <Link to="/upload" className="primary-button group">
+                    <Link to="/upload" className="primary-button group font-bold">
                         <span>Analyze New Resume</span>
                         <svg className="w-5 h-5 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -85,7 +93,7 @@ export default function Resumes() {
                 </div>
 
                 {error && (
-                    <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl mb-8">
+                    <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl mb-8 font-semibold">
                         {error}
                     </div>
                 )}
@@ -93,63 +101,53 @@ export default function Resumes() {
                 {isLoading ? (
                     <div className="flex flex-col items-center justify-center py-20">
                         <img src="/images/resume-scan-2.gif" className="w-[200px]" alt="Loading..." />
-                        <p className="text-gray-500 mt-4 animate-pulse">Loading your resumes...</p>
+                        <p className="text-gray-500 mt-4 font-bold animate-pulse">Loading your resumes...</p>
                     </div>
                 ) : resumes.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center py-20 text-center bg-white/50 backdrop-blur-sm rounded-3xl border border-white/20 shadow-xl">
+                    <div className="flex flex-col items-center justify-center py-20 text-center bg-white/50 backdrop-blur-sm rounded-3xl border border-white/20 shadow-xl max-w-xl mx-auto animate-in zoom-in-95 duration-500">
                         <div className="text-6xl mb-6">📄</div>
-                        <h3 className="text-2xl font-bold text-gray-800 mb-2">No resumes found</h3>
-                        <p className="text-gray-500 max-w-md mb-8">
-                            Upload your first resume to get AI-powered feedback and improve your job chances.
+                        <h3 className="text-2xl font-extrabold text-gray-800 mb-2">No Resumes Found</h3>
+                        <p className="text-gray-500 max-w-sm mb-8 font-medium">
+                            Upload your first resume to get AI-powered feedback and target-matching ATS scores!
                         </p>
-                        <Link to="/upload" className="primary-button">
+                        <Link to="/upload" className="primary-button font-bold text-sm px-6 py-3">
                             Upload Resume
                         </Link>
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 animate-in fade-in duration-500">
                         {resumes.map((resume) => (
                             <div
                                 key={resume.id}
                                 onClick={() => navigate(`/resume/${resume.id}`)}
-                                className="group relative bg-white/70 backdrop-blur-md rounded-2xl border border-white/20 shadow-lg hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full hover:-translate-y-1 cursor-pointer"
+                                className="group relative bg-white/75 backdrop-blur-md rounded-2xl border border-gray-100 shadow-md hover:shadow-xl hover:border-gray-200 transition-all duration-300 overflow-hidden flex flex-col h-full hover:-translate-y-1 cursor-pointer"
                             >
-                                {/* Thumbnail */}
-                                <div className="h-48 bg-gray-100 overflow-hidden relative">
-                                    {thumbnails[resume.id] ? (
-                                        <img
-                                            src={thumbnails[resume.id]}
-                                            alt="Resume Thumbnail"
-                                            className="w-full h-full object-cover object-top opacity-90 group-hover:opacity-100 transition-opacity"
-                                        />
-                                    ) : (
-                                        <div className="w-full h-full flex items-center justify-center text-gray-300">
-                                            <svg className="w-16 h-16" fill="currentColor" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M16 13H8"></path><path d="M16 17H8"></path><path d="M10 9H8"></path></svg>
-                                        </div>
-                                    )}
+                                {/* Thumbnail Visual */}
+                                <div className="h-52 bg-gray-50 overflow-hidden relative border-b border-gray-100">
+                                    <ResumeThumbnail id={resume.id} imageUrl={resume.imageUrl} />
 
-                                    {/* Score Badge (if exists) */}
-                                    {resume.feedback?.ATS?.score && (
-                                        <div className="absolute top-3 right-3 bg-black/70 backdrop-blur-md text-white text-sm font-bold px-3 py-1 rounded-full border border-white/20">
-                                            {resume.feedback.ATS.score}/100
+                                    {/* ATS Score Circular Badge */}
+                                    {resume.feedback?.overallScore !== undefined && (
+                                        <div className="absolute top-3 right-3 bg-black/80 backdrop-blur-md text-white text-xs font-extrabold px-3 py-1.5 rounded-full border border-white/10 shadow-sm">
+                                            ATS: {resume.feedback.overallScore}/100
                                         </div>
                                     )}
                                 </div>
 
-                                {/* Content */}
+                                {/* Content Details */}
                                 <div className="p-5 flex-1 flex flex-col">
                                     <div className="mb-auto">
-                                        <h3 className="font-bold text-gray-900 border-l-4 border-blue-500 pl-3 mb-2 line-clamp-1">
-                                            {resume.jobTitle || "Untitled Position"}
+                                        <h3 className="font-extrabold text-gray-900 border-l-4 border-blue-500 pl-3 mb-1 line-clamp-1 text-base">
+                                            {resume.jobTitle || "General Submission"}
                                         </h3>
-                                        <p className="text-gray-500 text-sm pl-3 mb-4 line-clamp-1">
-                                            {resume.companyName || "Unknown Company"}
+                                        <p className="text-gray-500 text-xs font-semibold pl-3 mb-4 line-clamp-1">
+                                            {resume.companyName || "No Target Company"}
                                         </p>
                                     </div>
 
                                     <div className="flex items-center justify-between pt-4 border-t border-gray-100 mt-2">
-                                        <span className="text-xs text-blue-600 font-medium bg-blue-50 px-2 py-1 rounded-md">
-                                            View Analysis
+                                        <span className="text-xs text-blue-600 font-extrabold bg-blue-50 px-2.5 py-1 rounded-md uppercase tracking-wider">
+                                            View Audit
                                         </span>
 
                                         <button
