@@ -32,11 +32,12 @@ export const storage = getStorage(app);
 // Safe Client-Side Firebase Analytics Initialization
 export let analytics: any = null;
 if (typeof window !== "undefined") {
-    const { getAnalytics, isSupported } = require("firebase/analytics");
-    isSupported().then((supported: boolean) => {
-        if (supported) {
-            analytics = getAnalytics(app);
-        }
+    import("firebase/analytics").then(({ getAnalytics, isSupported }) => {
+        isSupported().then((supported: boolean) => {
+            if (supported) {
+                analytics = getAnalytics(app);
+            }
+        });
     }).catch((err: any) => {
         console.error("Firebase Analytics failed to initialize:", err);
     });
