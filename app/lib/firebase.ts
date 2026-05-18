@@ -28,4 +28,18 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const storage = getStorage(app);
+
+// Safe Client-Side Firebase Analytics Initialization
+export let analytics: any = null;
+if (typeof window !== "undefined") {
+    const { getAnalytics, isSupported } = require("firebase/analytics");
+    isSupported().then((supported: boolean) => {
+        if (supported) {
+            analytics = getAnalytics(app);
+        }
+    }).catch((err: any) => {
+        console.error("Firebase Analytics failed to initialize:", err);
+    });
+}
+
 export default app;
