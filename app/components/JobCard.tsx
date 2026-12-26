@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { motion } from "framer-motion";
+import { buildFollowUpTemplates, downloadJobReminderIcs } from "~/lib/jobTemplates";
 
 interface JobCardProps {
     job: JobApplication;
@@ -11,6 +12,10 @@ interface JobCardProps {
 
 const JobCard = ({ job, onEdit, onDelete, isCompact = false }: JobCardProps) => {
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    const [showFollowUp, setShowFollowUp] = useState(false);
+    const [selectedTpl, setSelectedTpl] = useState(0);
+    const [copiedTpl, setCopiedTpl] = useState(false);
+    const templates = showFollowUp ? buildFollowUpTemplates(job) : [];
 
     const getStatusBadgeClass = (status: JobApplication["status"]) => {
         switch (status) {
@@ -143,6 +148,22 @@ const JobCard = ({ job, onEdit, onDelete, isCompact = false }: JobCardProps) => 
                             </Link>
                         )}
                         <button
+                            type="button"
+                            onClick={() => setShowFollowUp(true)}
+                            className="border border-indigo-200 bg-indigo-50 text-indigo-700 rounded-full px-3 py-1.5 hover:bg-indigo-100 transition-colors text-xs font-semibold cursor-pointer"
+                            title="Follow-up email & outreach templates"
+                        >
+                            Email
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => downloadJobReminderIcs(job, job.status === "Interviewing" ? 1 : 5)}
+                            className="border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50 transition-colors text-xs font-semibold cursor-pointer"
+                            title="Download calendar reminder (.ics)"
+                        >
+                            .ics
+                        </button>
+                        <button
                             onClick={() => onEdit(job)}
                             className="border border-gray-300 rounded-full px-3.5 py-1.5 hover:bg-gray-50 transition-colors text-xs font-semibold cursor-pointer"
                         >
@@ -174,6 +195,76 @@ const JobCard = ({ job, onEdit, onDelete, isCompact = false }: JobCardProps) => 
                         <button onClick={() => onEdit(job)} className="text-gray-600 hover:text-gray-900 font-medium cursor-pointer">
                             Edit
                         </button>
+                    </div>
+                </div>
+            )}
+
+            {showFollowUp && templates[selectedTpl] && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-2xl p-6 max-w-lg w-full shadow-2xl border border-gray-100 flex flex-col gap-4">
+                        <div className="flex items-start justify-between gap-2">
+                            <div>
+                                <h3 className="text-lg font-bold text-gray-900">Smart Outreach &amp; Follow-Up</h3>
+                                <p className="text-xs text-gray-500">{job.jobTitle} · {job.company}</p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowFollowUp(false)}
+                                className="text-gray-400 hover:text-gray-800 text-sm font-bold cursor-pointer"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5 bg-gray-100 p-1 rounded-xl">
+                            {templates.map((tpl, idx) => (
+                                <button
+                                    key={tpl.label}
+                                    type="button"
+                                    onClick={() => setSelectedTpl(idx)}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
+                                        selectedTpl === idx ? "bg-white text-gray-900 shadow-sm" : "text-gray-600"
+                                    }`}
+                                >
+                                    {tpl.label}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="text-xs bg-gray-50 border border-gray-200 rounded-xl p-3.5 flex flex-col gap-2">
+                            <p className="font-semibold text-gray-800">
+                                Subject: <span className="font-normal text-gray-600">{templates[selectedTpl].subject}</span>
+                            </p>
+                            <pre className="whitespace-pre-wrap font-sans text-gray-700 leading-relaxed max-h-56 overflow-y-auto">
+                                {templates[selectedTpl].body}
+                            </pre>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                            <button
+                                type="button"
+                                onClick={async () => {
+                                    const full = `Subject: ${templates[selectedTpl].subject}\n\n${templates[selectedTpl].body}`;
+                                    try {
+                                        await navigator.clipboard.writeText(full);
+                                        setCopiedTpl(true);
+                                        setTimeout(() => setCopiedTpl(false), 1800);
+                                    } catch {
+                                        // ignore
+                                    }
+                                }}
+                                className="flex-1 bg-gray-900 text-white rounded-full px-4 py-2 text-xs font-semibold hover:bg-gray-800 cursor-pointer"
+                            >
+                                {copiedTpl ? "✓ Copied Email" : "Copy Draft"}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => downloadJobReminderIcs(job, job.status === "Interviewing" ? 1 : 5)}
+                                className="border border-gray-300 rounded-full px-4 py-2 text-xs font-semibold hover:bg-gray-50 cursor-pointer"
+                            >
+                                Download .ics Reminder
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}

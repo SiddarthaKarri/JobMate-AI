@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>JobMate AI Clipper</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">JobMate AI</div>
+    <span class="tag">Job Clipper</span>
+  </header>
+
+  <main>
+    <div id="status" class="status">Reading current tab...</div>
+
+    <label>Company</label>
+    <input id="company" type="text" placeholder="Detected company" />
+
+    <label>Job Title</label>
+    <input id="title" type="text" placeholder="Detected title" />
+
+    <label>Job Description Preview</label>
+    <textarea id="description" rows="6" placeholder="Visible job description text"></textarea>
+
+    <details class="settings">
+      <summary>JobMate App URL</summary>
+      <input id="appUrl" type="url" value="https://job-mateai.vercel.app" />
+    </details>
+
+    <div class="actions">
+      <button id="sendBtn" class="primary">Copy JD &amp; Open JobMate</button>
+      <button id="copyBtn" class="secondary">Copy JD Only</button>
+    </div>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

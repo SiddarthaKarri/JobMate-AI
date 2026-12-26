@@ -6,10 +6,14 @@ import ATS from "~/components/ATS";
 import Details from "~/components/Details";
 import KeywordHighlighter from "~/components/KeywordHighlighter";
 import ScoreBreakdownPanel from "~/components/ScoreBreakdownPanel";
+import EvidenceMatrixPanel from "~/components/EvidenceMatrixPanel";
+import RedFlagsPanel from "~/components/RedFlagsPanel";
+import CalibrationToggle, { type CalibrationModeKey } from "~/components/CalibrationToggle";
 import BulletRewriter from "~/components/BulletRewriter";
 import ParseHealthPanel from "~/components/ParseHealthPanel";
 import VersionHistoryChart from "~/components/VersionHistoryChart";
 import JobUrlImporter from "~/components/JobUrlImporter";
+import { encodeSharedAudit } from "~/routes/share";
 import ResumeSkeleton from "~/components/ResumeSkeleton";
 import FeedbackSkeleton from "~/components/FeedbackSkeleton";
 import { convertPdfToImage } from "~/lib/pdf2img";
@@ -74,7 +78,9 @@ const Resume = () => {
     const [editedDescription, setEditedDescription] = useState("");
 
     // Tabbed Audit Workspace + Tracker Integration
-    const [activeTab, setActiveTab] = useState<"audit" | "keywords" | "rewriter" | "parse">("audit");
+    const [activeTab, setActiveTab] = useState<"audit" | "evidence" | "keywords" | "rewriter" | "parse">("audit");
+    const [calibrationMode, setCalibrationMode] = useState<CalibrationModeKey>("ats");
+    const [shareCopied, setShareCopied] = useState(false);
     const [isTracked, setIsTracked] = useState(false);
     const { addJob } = useJobStore();
 
@@ -507,7 +513,37 @@ const Resume = () => {
                                         </span>
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {feedback && (
+                                        <button
+                                            type="button"
+                                            onClick={async () => {
+                                                if (!resumeData || !feedback) return;
+                                                const encoded = encodeSharedAudit({
+                                                    companyName: resumeData.companyName,
+                                                    jobTitle: resumeData.jobTitle,
+                                                    fileName: resumeData.fileName,
+                                                    createdAt: resumeData.createdAt,
+                                                    feedback,
+                                                });
+                                                const shareUrl = `${window.location.origin}/share#${encoded}`;
+                                                try {
+                                                    await navigator.clipboard.writeText(shareUrl);
+                                                    setShareCopied(true);
+                                                    setTimeout(() => setShareCopied(false), 2000);
+                                                } catch {
+                                                    window.open(shareUrl, "_blank", "noopener,noreferrer");
+                                                }
+                                            }}
+                                            className={`border px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                                shareCopied
+                                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                    : "bg-white text-gray-700 hover:bg-gray-50 border-gray-200"
+                                            }`}
+                                        >
+                                            {shareCopied ? "✓ Link Copied" : "Share Audit"}
+                                        </button>
+                                    )}
                                     <button
                                         onClick={async () => {
                                             if (isTracked || !resumeData) return;
@@ -648,10 +684,27 @@ const Resume = () => {
                 <section className="feedback-section flex-grow p-8 relative min-w-[50%] max-w-[60%] max-lg:max-w-full">
                     <h2 className="text-3xl font-extrabold text-gray-900 mb-6">Expert Recruitment Analysis</h2>
                     
-                    {feedback ? (
-                        <div className="relative flex flex-col gap-8 animate-in fade-in duration-500">
+                    {feedback ? (() => {
+                        const calibratedScore =
+                            feedback.scoreBreakdown?.calibration_modes?.[calibrationMode]?.score ?? feedback.overallScore;
+                        const displayedFeedback =
+                            calibrationMode === "ats"
+                                ? feedback
+                                : { ...feedback, overallScore: Math.round(calibratedScore) };
+
+                        return (
+                        <div className="relative flex flex-col gap-6 animate-in fade-in duration-500">
                             {/* Summary tab is visible (Free Tier) */}
-                            <Summary feedback={feedback} />
+                            <Summary feedback={displayedFeedback} />
+
+                            {/* #8 Calibration Mode Switcher */}
+                            {feedback.scoreBreakdown?.calibration_modes && (
+                                <CalibrationToggle
+                                    modes={feedback.scoreBreakdown.calibration_modes}
+                                    activeMode={calibrationMode}
+                                    onChange={setCalibrationMode}
+                                />
+                            )}
                             
                             {/* All detailed metrics: Blurred & overlay-locked for guests */}
                             <div className="relative">
@@ -730,6 +783,7 @@ const Resume = () => {
                                     <div className="inline-flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl w-fit">
                                         {([
                                             { id: "audit", label: "Audit & Breakdown" },
+                                            { id: "evidence", label: "Evidence & Red Flags" },
                                             { id: "keywords", label: "Keyword Diff" },
                                             { id: "rewriter", label: "Bullet Rewriter" },
                                             { id: "parse", label: "ATS Parse Health" },
@@ -752,19 +806,26 @@ const Resume = () => {
                                     {activeTab === "audit" && (
                                         <div className="flex flex-col gap-6">
                                             <ATS
-                                                score={feedback.ATS.score || 0}
+                                                score={displayedFeedback.overallScore || 0}
                                                 suggestions={feedback.ATS.tips || []}
                                                 recruiterImpactScore={feedback.recruiterImpactScore}
                                                 technicalStrengthScore={feedback.technicalStrengthScore}
                                                 faangReadinessScore={feedback.faangReadinessScore}
                                             />
                                             <ScoreBreakdownPanel
-                                                overallScore={feedback.overallScore}
+                                                overallScore={displayedFeedback.overallScore}
                                                 scoreBreakdown={feedback.scoreBreakdown}
                                                 missingSkills={feedback.missingSkills}
                                                 latencyMs={feedback.latencyMs}
                                             />
                                             <Details feedback={feedback} />
+                                        </div>
+                                    )}
+
+                                    {activeTab === "evidence" && (
+                                        <div className="flex flex-col gap-6">
+                                            <EvidenceMatrixPanel items={feedback.evidenceMatrix} />
+                                            <RedFlagsPanel audit={feedback.redFlags} />
                                         </div>
                                     )}
 
@@ -791,7 +852,8 @@ const Resume = () => {
                                 </div>
                             </div>
                         </div>
-                    ) : (
+                        );
+                    })() : (
                         <FeedbackSkeleton />
                     )}
                 </section>

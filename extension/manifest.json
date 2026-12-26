@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "JobMate AI — Job Clipper",
+  "version": "1.0.0",
+  "description": "Send the job posting you're viewing straight to JobMate AI for instant ATS scoring and tailoring.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Send job to JobMate AI"
+  }
+}

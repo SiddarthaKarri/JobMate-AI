@@ -23,6 +23,8 @@ type BackendAnalysis = {
   keyword_matches?: KeywordMatches
   parse_health?: ParseHealth
   score_breakdown?: ScoreBreakdown
+  evidence_matrix?: EvidenceItem[]
+  red_flags?: RedFlagAudit
   latency_ms?: number
 }
 
@@ -67,6 +69,8 @@ export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | unde
     keywordMatches: analysis?.keyword_matches,
     parseHealth: analysis?.parse_health,
     scoreBreakdown: analysis?.score_breakdown,
+    evidenceMatrix: analysis?.evidence_matrix,
+    redFlags: analysis?.red_flags,
     ATS: {
       score: overallScore,
       tips: [
