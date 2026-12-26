@@ -18,6 +18,28 @@ header {
   margin-bottom: 12px;
 }
 
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rescan {
+  width: auto;
+  padding: 3px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #374151;
+  border: 1px solid #d1d5db;
+  cursor: pointer;
+}
+
+.rescan:hover {
+  background: #f3f4f6;
+}
+
 .brand {
   font-weight: 800;
   font-size: 16px;
@@ -42,6 +64,7 @@ header {
   border: 1px solid #e5e7eb;
   color: #4b5563;
   margin-bottom: 10px;
+  line-height: 1.35;
 }
 
 .status.ok {
@@ -101,7 +124,8 @@ textarea {
   margin-top: 12px;
 }
 
-button {
+button.primary,
+button.secondary {
   width: 100%;
   padding: 9px 12px;
   border-radius: 999px;

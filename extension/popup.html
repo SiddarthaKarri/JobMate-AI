@@ -8,7 +8,10 @@
 <body>
   <header>
     <div class="brand">JobMate AI</div>
-    <span class="tag">Job Clipper</span>
+    <div class="header-right">
+      <button id="rescanBtn" class="rescan" type="button" title="Re-scan current job">Re-Scan</button>
+      <span class="tag">Clipper</span>
+    </div>
   </header>
 
   <main>
@@ -21,7 +24,7 @@
     <input id="title" type="text" placeholder="Detected title" />
 
     <label>Job Description Preview</label>
-    <textarea id="description" rows="6" placeholder="Visible job description text"></textarea>
+    <textarea id="description" rows="6" placeholder="Visible job description text (tip: highlight text on page before clicking Re-Scan)"></textarea>
 
     <details class="settings">
       <summary>JobMate App URL</summary>
