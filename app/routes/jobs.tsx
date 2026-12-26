@@ -55,19 +55,28 @@ export default function Jobs() {
         if (sortBy === "date") {
             return new Date(b.dateApplied).getTime() - new Date(a.dateApplied).getTime();
         } else {
-            const statusOrder: Record<JobApplication['status'], number> = { "Interviewing": 0, "Applied": 1, "Accepted": 2, "Rejected": 3 };
+            const statusOrder: Record<JobApplication['status'], number> = {
+                "Interviewing": 0,
+                "OA": 1,
+                "Applied": 2,
+                "Saved": 3,
+                "Accepted": 4,
+                "Rejected": 5,
+            };
             return statusOrder[a.status] - statusOrder[b.status];
         }
     });
 
     const getJobStats = () => {
         const total = jobs.length;
+        const saved = jobs.filter((job: JobApplication) => job.status === "Saved").length;
         const applied = jobs.filter((job: JobApplication) => job.status === "Applied").length;
+        const oa = jobs.filter((job: JobApplication) => job.status === "OA").length;
         const interviewing = jobs.filter((job: JobApplication) => job.status === "Interviewing").length;
         const accepted = jobs.filter((job: JobApplication) => job.status === "Accepted").length;
         const rejected = jobs.filter((job: JobApplication) => job.status === "Rejected").length;
 
-        return { total, applied, interviewing, accepted, rejected };
+        return { total, saved, applied, oa, interviewing, accepted, rejected };
     };
 
     const stats = getJobStats();
@@ -99,26 +108,30 @@ export default function Jobs() {
                         {/* Stats Dashboard */}
                         {jobs.length > 0 && (
                             <div className="w-full max-w-4xl mb-8">
-                                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                                    <div className="bg-white rounded-2xl p-4 text-center">
-                                        <div className="text-2xl font-bold text-gradient">{stats.total}</div>
-                                        <div className="text-sm text-dark-200">Total</div>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-4 text-center shadow-sm">
+                                        <div className="text-2xl font-bold text-gradient tabular-nums">{stats.total}</div>
+                                        <div className="text-xs font-medium text-dark-200">Total</div>
                                     </div>
-                                    <div className="bg-white rounded-2xl p-4 text-center">
-                                        <div className="text-2xl font-bold text-blue-600">{stats.applied}</div>
-                                        <div className="text-sm text-dark-200">Applied</div>
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-4 text-center shadow-sm">
+                                        <div className="text-2xl font-bold text-gray-700 tabular-nums">{stats.saved}</div>
+                                        <div className="text-xs font-medium text-dark-200">Saved</div>
                                     </div>
-                                    <div className="bg-white rounded-2xl p-4 text-center">
-                                        <div className="text-2xl font-bold text-badge-yellow-text">{stats.interviewing}</div>
-                                        <div className="text-sm text-dark-200">Interviewing</div>
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-4 text-center shadow-sm">
+                                        <div className="text-2xl font-bold text-blue-600 tabular-nums">{stats.applied}</div>
+                                        <div className="text-xs font-medium text-dark-200">Applied</div>
                                     </div>
-                                    <div className="bg-white rounded-2xl p-4 text-center">
-                                        <div className="text-2xl font-bold text-badge-green-text">{stats.accepted}</div>
-                                        <div className="text-sm text-dark-200">Accepted</div>
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-4 text-center shadow-sm">
+                                        <div className="text-2xl font-bold text-purple-600 tabular-nums">{stats.oa}</div>
+                                        <div className="text-xs font-medium text-dark-200">OA</div>
                                     </div>
-                                    <div className="bg-white rounded-2xl p-4 text-center">
-                                        <div className="text-2xl font-bold text-badge-red-text">{stats.rejected}</div>
-                                        <div className="text-sm text-dark-200">Rejected</div>
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-4 text-center shadow-sm">
+                                        <div className="text-2xl font-bold text-badge-yellow-text tabular-nums">{stats.interviewing}</div>
+                                        <div className="text-xs font-medium text-dark-200">Interviewing</div>
+                                    </div>
+                                    <div className="bg-white border border-gray-100 rounded-2xl p-4 text-center shadow-sm">
+                                        <div className="text-2xl font-bold text-badge-green-text tabular-nums">{stats.accepted}</div>
+                                        <div className="text-xs font-medium text-dark-200">Accepted</div>
                                     </div>
                                 </div>
                             </div>
@@ -219,11 +232,11 @@ export default function Jobs() {
                                         ))}
                                     </div>
                                 ) : (
-                                    <div className="flex gap-6 overflow-x-auto pb-8 items-start px-2 w-full">
-                                        {(["Applied", "Interviewing", "Accepted", "Rejected"] as const).map((status) => (
+                                    <div className="flex gap-4 overflow-x-auto pb-8 items-start px-2 w-full">
+                                        {(["Saved", "Applied", "OA", "Interviewing", "Accepted", "Rejected"] as const).map((status) => (
                                             <div
                                                 key={status}
-                                                className="flex-shrink-0 w-80 flex flex-col gap-4"
+                                                className="flex-shrink-0 w-72 flex flex-col gap-3"
                                                 onDragOver={(e) => {
                                                     e.preventDefault();
                                                     e.currentTarget.classList.add("bg-gray-50", "ring-2", "ring-blue-100");
@@ -238,7 +251,6 @@ export default function Jobs() {
                                                     const jobId = e.dataTransfer.getData("text/plain");
                                                     if (jobId) {
                                                         const job = jobs.find(j => j.id === jobId);
-                                                        // Only update if status is different
                                                         if (job && job.status !== status) {
                                                             await updateJob(jobId, { status });
                                                         }
@@ -246,12 +258,15 @@ export default function Jobs() {
                                                 }}
                                             >
                                                 <div className="flex items-center justify-between px-1">
-                                                    <h3 className="font-bold text-gray-700">{status}</h3>
-                                                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${status === 'Applied' ? 'bg-blue-50 text-blue-600' :
+                                                    <h3 className="font-bold text-gray-700 text-sm">{status}</h3>
+                                                    <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                                                        status === 'Saved' ? 'bg-gray-100 text-gray-700' :
+                                                        status === 'Applied' ? 'bg-blue-50 text-blue-600' :
+                                                        status === 'OA' ? 'bg-purple-50 text-purple-700' :
                                                         status === 'Interviewing' ? 'bg-yellow-50 text-yellow-700' :
-                                                            status === 'Accepted' ? 'bg-green-50 text-green-700' :
-                                                                'bg-red-50 text-red-700'
-                                                        }`}>
+                                                        status === 'Accepted' ? 'bg-green-50 text-green-700' :
+                                                        'bg-red-50 text-red-700'
+                                                    }`}>
                                                         {jobs.filter(j => j.status === status).length}
                                                     </span>
                                                 </div>

@@ -4,11 +4,19 @@ import { useAuthStore } from "~/lib/authStore";
 import Summary from "~/components/Summary";
 import ATS from "~/components/ATS";
 import Details from "~/components/Details";
+import KeywordHighlighter from "~/components/KeywordHighlighter";
+import ScoreBreakdownPanel from "~/components/ScoreBreakdownPanel";
+import BulletRewriter from "~/components/BulletRewriter";
+import ParseHealthPanel from "~/components/ParseHealthPanel";
+import VersionHistoryChart from "~/components/VersionHistoryChart";
+import JobUrlImporter from "~/components/JobUrlImporter";
 import ResumeSkeleton from "~/components/ResumeSkeleton";
 import FeedbackSkeleton from "~/components/FeedbackSkeleton";
 import { convertPdfToImage } from "~/lib/pdf2img";
 import ConfirmDialog from "~/components/ConfirmDialog";
 import { normalizeBackendAnalysis } from "~/lib/analysisAdapter";
+import { analyzePdfAndMatch, matchResume, parseResumePdf } from "~/lib/api";
+import { useJobStore } from "~/lib/jobStore";
 import { db } from "~/lib/firebase";
 import { doc, getDoc, updateDoc } from "firebase/firestore";
 import { getGuestAssets, saveGuestAssets } from "~/lib/indexedDb";
@@ -64,6 +72,11 @@ const Resume = () => {
     const [editedCompany, setEditedCompany] = useState("");
     const [editedTitle, setEditedTitle] = useState("");
     const [editedDescription, setEditedDescription] = useState("");
+
+    // Tabbed Audit Workspace + Tracker Integration
+    const [activeTab, setActiveTab] = useState<"audit" | "keywords" | "rewriter" | "parse">("audit");
+    const [isTracked, setIsTracked] = useState(false);
+    const { addJob } = useJobStore();
 
     // File Input Ref
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -251,52 +264,23 @@ const Resume = () => {
         fileInputRef.current?.click();
     };
 
-    // Upload and analyze a new version (+ Test Improved Resume)
+    // Upload and analyze a new version (+ Test Improved Resume) in ONE parallel round-trip
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file || !resumeData) return;
 
         setIsUploading(true);
-        const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || "http://localhost:8000";
-        
         try {
-            // 1. Call Backend parser
-            const formData = new FormData();
-            formData.append("file", file);
-            formData.append("job_title", resumeData.jobTitle || "");
-            formData.append("job_description", resumeData.jobDescription || "");
-
-            const parseResp = await fetch(`${BACKEND_URL}/api/parse`, {
-                method: "POST",
-                body: formData,
-            });
-            if (!parseResp.ok) throw new Error("Failed to parse the new resume version.");
-            const parseJson = await parseResp.json();
-            const parsed = parseJson.parsed;
-
-            // 2. Call backend Match engine
-            const matchResp = await fetch(`${BACKEND_URL}/api/match`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    resume_text: parsed.full_text || "",
-                    job_title: resumeData.jobTitle || "",
-                    job_description: resumeData.jobDescription || "",
-                    resume_skills: [],
-                }),
-            });
-            if (!matchResp.ok) throw new Error("Failed to score the new resume version.");
-            const analysis = await matchResp.json();
-            const legacyFeedback = normalizeBackendAnalysis(analysis);
-
-            // 3. Convert page 1 of PDF to preview PNG
-            const imageFile = await convertPdfToImage(file);
+            const [analyzeRes, imageFile] = await Promise.all([
+                analyzePdfAndMatch(file, resumeData.jobTitle || "", resumeData.jobDescription || ""),
+                convertPdfToImage(file),
+            ]);
             if (!imageFile.file) throw new Error("Failed to convert PDF to visual image.");
 
+            const legacyFeedback = normalizeBackendAnalysis(analyzeRes.analysis);
+
             if (isAuthenticated && user) {
-                // Logged-in flow: Cache version files locally in IndexedDB & update Firestore parent document
                 const versionId = generateUUID();
-                
                 await saveGuestAssets(versionId, file, imageFile.file);
 
                 const newVersion: ResumeVersion = {
@@ -304,7 +288,7 @@ const Resume = () => {
                     createdAt: new Date().toISOString(),
                     pdfUrl: "",
                     imageUrl: "",
-                    feedback: analysis
+                    feedback: legacyFeedback,
                 };
 
                 const currentVersions = resumeData.versions || [];
@@ -312,20 +296,17 @@ const Resume = () => {
 
                 const docRef = doc(db, "resumes", resumeData.id);
                 await updateDoc(docRef, {
-                    versions: updatedVersions
+                    versions: updatedVersions,
                 });
 
-                // Update local state
                 const updatedData = { ...resumeData, versions: updatedVersions };
                 setResumeData(updatedData);
                 setSelectedVersionId(versionId);
 
-                // Render immediately from local blobs!
                 const localPdf = URL.createObjectURL(file);
                 const localImg = URL.createObjectURL(imageFile.file);
-                loadVersionAssets(localPdf, localImg, analysis, false);
+                loadVersionAssets(localPdf, localImg, legacyFeedback, false);
             } else {
-                // Guest flow: Trigger register lock alert!
                 alert("To test multiple custom-tailored resume versions and compare scores, please create a free account!");
                 navigate(`/auth?next=/resume/${resumeData.id}`);
             }
@@ -342,26 +323,14 @@ const Resume = () => {
         if (!resumeData) return;
 
         setIsUploading(true);
-        const BACKEND_URL = (import.meta as any).env?.VITE_BACKEND_URL || "http://localhost:8000";
-
         try {
-            // Read pre-saved extractedText
             let resumeText = resumeData.extractedText || "";
-
-            // If text is not in memory (guest fallback), read from IndexedDB file and parse it
             if (!resumeText) {
                 const assets = await getGuestAssets(resumeData.id);
                 if (assets) {
-                    const parseForm = new FormData();
-                    parseForm.append("file", assets.pdfBlob, "resume.pdf");
-                    const parseResp = await fetch(`${BACKEND_URL}/api/parse`, {
-                        method: "POST",
-                        body: parseForm,
-                    });
-                    if (parseResp.ok) {
-                        const json = await parseResp.json();
-                        resumeText = json.parsed.full_text;
-                    }
+                    const pdfFile = new File([assets.pdfBlob], "resume.pdf", { type: "application/pdf" });
+                    const parsed = await parseResumePdf(pdfFile);
+                    resumeText = parsed.parsed.full_text;
                 }
             }
 
@@ -369,31 +338,22 @@ const Resume = () => {
                 throw new Error("Unable to retrieve original resume text for re-scoring.");
             }
 
-            // Call Backend Match Engine with new Job Targets
-            const matchResp = await fetch(`${BACKEND_URL}/api/match`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    resume_text: resumeText,
-                    job_title: editedTitle,
-                    job_description: editedDescription,
-                    resume_skills: [],
-                }),
+            const analysis = await matchResume({
+                resume_text: resumeText,
+                job_title: editedTitle,
+                job_description: editedDescription,
+                resume_skills: [],
             });
-
-            if (!matchResp.ok) throw new Error("Failed to re-score matching requirements.");
-            const analysis = await matchResp.json();
             const legacyFeedback = normalizeBackendAnalysis(analysis);
 
             if (isAuthenticated && user) {
-                // Logged-in: Update Firestore
                 const docRef = doc(db, "resumes", resumeData.id);
                 await updateDoc(docRef, {
                     companyName: editedCompany,
                     jobTitle: editedTitle,
                     jobDescription: editedDescription,
                     overallScore: legacyFeedback.overallScore,
-                    feedback: legacyFeedback
+                    feedback: legacyFeedback,
                 });
 
                 const updatedData: ResumeData = {
@@ -401,15 +361,13 @@ const Resume = () => {
                     companyName: editedCompany,
                     jobTitle: editedTitle,
                     jobDescription: editedDescription,
-                    feedback: analysis
+                    feedback: legacyFeedback,
                 };
                 setResumeData(updatedData);
-                loadVersionAssets(resumeData.pdfUrl, resumeData.imageUrl, analysis, false);
+                loadVersionAssets(resumeData.pdfUrl, resumeData.imageUrl, legacyFeedback, false);
             } else {
-                // Guest: Update LocalStorage list overall score & targets
                 const guestResumes = JSON.parse(localStorage.getItem("jobmate:guest_resumes") || "[]");
                 const index = guestResumes.findIndex((r: any) => r.id === resumeData.id);
-                
                 if (index !== -1) {
                     guestResumes[index].companyName = editedCompany;
                     guestResumes[index].jobTitle = editedTitle;
@@ -425,8 +383,8 @@ const Resume = () => {
                     jobDescription: editedDescription,
                     feedback: {
                         overall_ats_score: legacyFeedback.overallScore,
-                        overallScore: legacyFeedback.overallScore
-                    }
+                        overallScore: legacyFeedback.overallScore,
+                    },
                 };
                 setResumeData(updatedData);
                 loadVersionAssets(resumeUrl, imageUrl, updatedData.feedback, true);
@@ -549,15 +507,41 @@ const Resume = () => {
                                         </span>
                                     </div>
                                 </div>
-                                <button
-                                    onClick={() => setIsEditing(true)}
-                                    className="bg-gray-50 text-gray-700 hover:bg-gray-100 hover:text-black border border-gray-200/50 px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-                                >
-                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                                    </svg>
-                                    Edit Target
-                                </button>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        onClick={async () => {
+                                            if (isTracked || !resumeData) return;
+                                            await addJob({
+                                                jobTitle: resumeData.jobTitle || "Target Role",
+                                                company: resumeData.companyName || "Unknown Company",
+                                                location: "Not specified",
+                                                dateApplied: new Date().toISOString().split("T")[0],
+                                                status: "Saved",
+                                                jobDescription: resumeData.jobDescription || "",
+                                                linkedResumeId: resumeData.id,
+                                                linkedResumeName: resumeData.fileName,
+                                                atsScore: feedback?.overallScore,
+                                            });
+                                            setIsTracked(true);
+                                        }}
+                                        className={`border px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                            isTracked
+                                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-indigo-200/70"
+                                        }`}
+                                    >
+                                        {isTracked ? "✓ Saved to Tracker" : "+ Track Job"}
+                                    </button>
+                                    <button
+                                        onClick={() => setIsEditing(true)}
+                                        className="bg-gray-50 text-gray-700 hover:bg-gray-100 hover:text-black border border-gray-200/50 px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                                    >
+                                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                        </svg>
+                                        Edit Target
+                                    </button>
+                                </div>
                             </div>
                             {resumeData.jobDescription && (
                                 <div className="border-t border-gray-100/70 pt-4">
@@ -584,6 +568,14 @@ const Resume = () => {
                         </>
                     ) : (
                         <div className="flex flex-col gap-4 animate-in fade-in duration-300">
+                            <JobUrlImporter
+                                compact
+                                onImported={(data) => {
+                                    if (data.company_name) setEditedCompany(data.company_name);
+                                    if (data.job_title) setEditedTitle(data.job_title);
+                                    if (data.job_description) setEditedDescription(data.job_description);
+                                }}
+                            />
                             <div className="flex flex-wrap gap-4">
                                 <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
                                     <label className="text-[10px] font-extrabold text-gray-500 uppercase tracking-widest">Target Company</label>
@@ -703,15 +695,99 @@ const Resume = () => {
                                 )}
 
                                 {/* Underneath blurred panel populated with dummy data (DevTools-Proof!) */}
-                                <div className={`flex flex-col gap-8 ${!isAuthenticated ? "select-none pointer-events-none filter blur-[12px] opacity-70" : ""}`}>
-                                    <ATS 
-                                        score={feedback.ATS.score || 0} 
-                                        suggestions={feedback.ATS.tips || []} 
-                                        recruiterImpactScore={feedback.recruiterImpactScore}
-                                        technicalStrengthScore={feedback.technicalStrengthScore}
-                                        faangReadinessScore={feedback.faangReadinessScore}
-                                    />
-                                    <Details feedback={feedback} />
+                                <div className={`flex flex-col gap-6 ${!isAuthenticated ? "select-none pointer-events-none filter blur-[12px] opacity-70" : ""}`}>
+                                    {/* Feature 13: Version Score Progression Chart */}
+                                    {resumeData && (resumeData.versions?.length || 0) > 0 && (() => {
+                                        const toPoint = (id: string, label: string, fb: any, createdAt?: string) => {
+                                            const norm = fb?.toneAndStyle ? fb : normalizeBackendAnalysis(fb);
+                                            return {
+                                                id,
+                                                label,
+                                                createdAt,
+                                                overallScore: norm.overallScore || 0,
+                                                skillsScore: norm.skills?.score,
+                                                contentScore: norm.content?.score,
+                                                structureScore: norm.structure?.score,
+                                                toneScore: norm.toneAndStyle?.score,
+                                            };
+                                        };
+                                        const pts = [
+                                            toPoint(resumeData.id, "V1", resumeData.feedback, resumeData.createdAt),
+                                            ...(resumeData.versions || []).map((v, i) =>
+                                                toPoint(v.id, `V${i + 2}`, v.feedback, v.createdAt)
+                                            ),
+                                        ];
+                                        return (
+                                            <VersionHistoryChart
+                                                versions={pts}
+                                                selectedVersionId={selectedVersionId}
+                                                onSelect={handleVersionChange}
+                                            />
+                                        );
+                                    })()}
+
+                                    {/* Clean Workspace Tab Bar */}
+                                    <div className="inline-flex flex-wrap gap-1 bg-gray-100 p-1 rounded-xl w-fit">
+                                        {([
+                                            { id: "audit", label: "Audit & Breakdown" },
+                                            { id: "keywords", label: "Keyword Diff" },
+                                            { id: "rewriter", label: "Bullet Rewriter" },
+                                            { id: "parse", label: "ATS Parse Health" },
+                                        ] as const).map((tab) => (
+                                            <button
+                                                key={tab.id}
+                                                type="button"
+                                                onClick={() => setActiveTab(tab.id)}
+                                                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                                                    activeTab === tab.id
+                                                        ? "bg-white text-gray-900 shadow-sm"
+                                                        : "text-gray-600 hover:text-gray-900"
+                                                }`}
+                                            >
+                                                {tab.label}
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    {activeTab === "audit" && (
+                                        <div className="flex flex-col gap-6">
+                                            <ATS
+                                                score={feedback.ATS.score || 0}
+                                                suggestions={feedback.ATS.tips || []}
+                                                recruiterImpactScore={feedback.recruiterImpactScore}
+                                                technicalStrengthScore={feedback.technicalStrengthScore}
+                                                faangReadinessScore={feedback.faangReadinessScore}
+                                            />
+                                            <ScoreBreakdownPanel
+                                                overallScore={feedback.overallScore}
+                                                scoreBreakdown={feedback.scoreBreakdown}
+                                                missingSkills={feedback.missingSkills}
+                                                latencyMs={feedback.latencyMs}
+                                            />
+                                            <Details feedback={feedback} />
+                                        </div>
+                                    )}
+
+                                    {activeTab === "keywords" && (
+                                        <KeywordHighlighter
+                                            resumeText={resumeData?.extractedText || ""}
+                                            jobDescription={resumeData?.jobDescription || ""}
+                                            keywordMatches={feedback.keywordMatches}
+                                        />
+                                    )}
+
+                                    {activeTab === "rewriter" && (
+                                        <BulletRewriter
+                                            resumeText={resumeData?.extractedText || ""}
+                                            jobTitle={resumeData?.jobTitle || ""}
+                                            jobDescription={resumeData?.jobDescription || ""}
+                                            missingSkills={feedback.missingSkills || []}
+                                        />
+                                    )}
+
+                                    {activeTab === "parse" && (
+                                        <ParseHealthPanel parseHealth={feedback.parseHealth} />
+                                    )}
                                 </div>
                             </div>
                         </div>

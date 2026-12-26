@@ -38,11 +38,11 @@ label {
   @apply text-dark-200;
 }
 input {
-  @apply w-full p-4 inset-shadow rounded-2xl focus:outline-none bg-white;
+  @apply w-full p-3.5 rounded-xl border border-gray-200 focus:outline-none bg-white;
 }
 
 textarea {
-  @apply w-full p-4 inset-shadow rounded-2xl focus:outline-none bg-white;
+  @apply w-full p-3.5 rounded-xl border border-gray-200 focus:outline-none bg-white;
 }
 
 form {
@@ -75,7 +75,7 @@ form {
     @apply primary-gradient rounded-full py-4 px-8 cursor-pointer w-[600px] max-md:w-full text-3xl font-semibold text-white;
   }
   .main-section {
-    @apply flex flex-col items-center gap-8 pt-12 mx-15 pb-5;
+    @apply flex flex-col items-center gap-8 pt-10 px-4 sm:px-8 mx-auto w-full max-w-7xl pb-10;
   }
   .page-heading {
     @apply flex flex-col items-center gap-8 max-w-4xl text-center;
@@ -97,7 +97,7 @@ form {
   }
 
   .navbar {
-    @apply flex flex-row justify-between items-center bg-white rounded-full p-4 w-full px-10 max-w-[1200px] mx-auto;
+    @apply flex flex-row justify-between items-center bg-white/95 backdrop-blur-sm rounded-full p-3 px-6 sm:px-8 w-[calc(100%-2rem)] max-w-[1200px] mx-auto;
   }
 
   .score-badge {

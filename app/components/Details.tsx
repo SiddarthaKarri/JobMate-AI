@@ -72,7 +72,7 @@ const CategoryContent = ({
                           : "bg-yellow-50 border border-yellow-200 text-yellow-700"
                   )}
               >
-                <div className="flex flex-row gap-2 items-center">
+                <div className="flex flex-row gap-2.5 items-start">
                   <img
                       src={
                         tip.type === "good"
@@ -80,11 +80,11 @@ const CategoryContent = ({
                             : "/icons/warning.svg"
                       }
                       alt="score"
-                      className="size-5"
+                      className="size-5 mt-0.5 shrink-0"
                   />
-                  <p className="text-xl font-semibold">{tip.tip}</p>
+                  <p className="text-sm font-semibold leading-snug">{tip.tip}</p>
                 </div>
-                <p>{tip.explanation}</p>
+                <p className="text-xs leading-relaxed opacity-90">{tip.explanation}</p>
               </div>
           ))}
         </div>

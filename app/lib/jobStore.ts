@@ -8,13 +8,15 @@ interface JobStore {
     isLoading: boolean;
     error: string | null;
 
-    // Actions
     loadJobs: () => Promise<void>;
-    addJob: (jobData: JobFormData) => Promise<void>;
+    addJob: (jobData: JobFormData) => Promise<JobApplication | null>;
     updateJob: (id: string, jobData: Partial<JobFormData>) => Promise<void>;
     deleteJob: (id: string) => Promise<void>;
     clearError: () => void;
 }
+
+const stripUndefined = (obj: Record<string, any>) =>
+    Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
 export const useJobStore = create<JobStore>((set, get) => ({
     jobs: [],
@@ -28,7 +30,6 @@ export const useJobStore = create<JobStore>((set, get) => ({
             const { user, isAuthenticated } = useAuthStore.getState();
 
             if (isAuthenticated && user) {
-                // Logged-in: Query from Firestore
                 const q = query(collection(db, "jobs"), where("userId", "==", user.uid));
                 const querySnapshot = await getDocs(q);
 
@@ -40,19 +41,22 @@ export const useJobStore = create<JobStore>((set, get) => ({
                         jobTitle: data.jobTitle || "",
                         company: data.company || "",
                         location: data.location || "",
-                        dateApplied: data.dateApplied || new Date().toISOString().split('T')[0],
+                        dateApplied: data.dateApplied || new Date().toISOString().split("T")[0],
                         status: data.status || "Applied",
                         jobDescription: data.jobDescription || "",
+                        jobUrl: data.jobUrl || "",
+                        linkedResumeId: data.linkedResumeId || "",
+                        linkedResumeName: data.linkedResumeName || "",
+                        atsScore: typeof data.atsScore === "number" ? data.atsScore : undefined,
+                        notes: data.notes || "",
                         createdAt: data.createdAt || new Date().toISOString(),
                         updatedAt: data.updatedAt || new Date().toISOString(),
                     });
                 });
 
-                // Sort by date applied (newest first)
                 dbJobs.sort((a, b) => new Date(b.dateApplied).getTime() - new Date(a.dateApplied).getTime());
                 set({ jobs: dbJobs, isLoading: false });
             } else {
-                // Guest: Fetch from local storage
                 if (typeof window !== "undefined") {
                     const localJobs = JSON.parse(localStorage.getItem("jobmate:guest_jobs") || "[]");
                     localJobs.sort((a: any, b: any) => new Date(b.dateApplied).getTime() - new Date(a.dateApplied).getTime());
@@ -64,7 +68,7 @@ export const useJobStore = create<JobStore>((set, get) => ({
         } catch (error) {
             set({
                 error: error instanceof Error ? error.message : "Failed to load jobs",
-                isLoading: false
+                isLoading: false,
             });
         }
     },
@@ -85,13 +89,11 @@ export const useJobStore = create<JobStore>((set, get) => ({
             };
 
             if (isAuthenticated && user) {
-                // Logged-in: Write to Firestore
-                await setDoc(doc(db, "jobs", id), {
+                await setDoc(doc(db, "jobs", id), stripUndefined({
                     ...newJob,
-                    userId: user.uid
-                });
+                    userId: user.uid,
+                }));
             } else {
-                // Guest: Write to LocalStorage
                 if (typeof window !== "undefined") {
                     const localJobs = JSON.parse(localStorage.getItem("jobmate:guest_jobs") || "[]");
                     localJobs.push(newJob);
@@ -101,11 +103,13 @@ export const useJobStore = create<JobStore>((set, get) => ({
 
             const currentJobs = get().jobs;
             set({ jobs: [newJob, ...currentJobs], isLoading: false });
+            return newJob;
         } catch (error) {
             set({
                 error: error instanceof Error ? error.message : "Failed to add job",
-                isLoading: false
+                isLoading: false,
             });
+            return null;
         }
     },
 
@@ -115,40 +119,33 @@ export const useJobStore = create<JobStore>((set, get) => ({
         try {
             const { user, isAuthenticated } = useAuthStore.getState();
             const currentJobs = get().jobs;
-            const existingJob = currentJobs.find(job => job.id === id);
-
-            if (!existingJob) {
-                throw new Error("Job not found");
-            }
-
-            const updatedJob: JobApplication = {
-                ...existingJob,
-                ...jobData,
-                updatedAt: new Date().toISOString(),
-            };
+            const existingJob = currentJobs.find((job) => job.id === id);
+            const updatedAt = new Date().toISOString();
 
             if (isAuthenticated && user) {
-                // Logged-in: Update in Firestore
                 const docRef = doc(db, "jobs", id);
-                await updateDoc(docRef, {
+                await updateDoc(docRef, stripUndefined({
                     ...jobData,
-                    updatedAt: updatedJob.updatedAt
-                });
-            } else {
-                // Guest: Update in LocalStorage
-                if (typeof window !== "undefined") {
-                    const localJobs = JSON.parse(localStorage.getItem("jobmate:guest_jobs") || "[]");
-                    const updatedLocal = localJobs.map((job: any) => job.id === id ? updatedJob : job);
-                    localStorage.setItem("jobmate:guest_jobs", JSON.stringify(updatedLocal));
-                }
+                    updatedAt,
+                }));
+            } else if (typeof window !== "undefined") {
+                const localJobs = JSON.parse(localStorage.getItem("jobmate:guest_jobs") || "[]");
+                const updatedLocal = localJobs.map((job: any) =>
+                    job.id === id ? { ...job, ...jobData, updatedAt } : job
+                );
+                localStorage.setItem("jobmate:guest_jobs", JSON.stringify(updatedLocal));
             }
 
-            const updatedJobs = currentJobs.map(job => job.id === id ? updatedJob : job);
-            set({ jobs: updatedJobs, isLoading: false });
+            if (existingJob) {
+                const updatedJob: JobApplication = { ...existingJob, ...jobData, updatedAt };
+                set({ jobs: currentJobs.map((j) => (j.id === id ? updatedJob : j)), isLoading: false });
+            } else {
+                set({ isLoading: false });
+            }
         } catch (error) {
             set({
                 error: error instanceof Error ? error.message : "Failed to update job",
-                isLoading: false
+                isLoading: false,
             });
         }
     },
@@ -161,23 +158,18 @@ export const useJobStore = create<JobStore>((set, get) => ({
             const currentJobs = get().jobs;
 
             if (isAuthenticated && user) {
-                // Logged-in: Delete from Firestore
                 await deleteDoc(doc(db, "jobs", id));
-            } else {
-                // Guest: Delete from LocalStorage
-                if (typeof window !== "undefined") {
-                    const localJobs = JSON.parse(localStorage.getItem("jobmate:guest_jobs") || "[]");
-                    const updatedLocal = localJobs.filter((job: any) => job.id !== id);
-                    localStorage.setItem("jobmate:guest_jobs", JSON.stringify(updatedLocal));
-                }
+            } else if (typeof window !== "undefined") {
+                const localJobs = JSON.parse(localStorage.getItem("jobmate:guest_jobs") || "[]");
+                const updatedLocal = localJobs.filter((job: any) => job.id !== id);
+                localStorage.setItem("jobmate:guest_jobs", JSON.stringify(updatedLocal));
             }
 
-            const updatedJobs = currentJobs.filter(job => job.id !== id);
-            set({ jobs: updatedJobs, isLoading: false });
+            set({ jobs: currentJobs.filter((j) => j.id !== id), isLoading: false });
         } catch (error) {
             set({
                 error: error instanceof Error ? error.message : "Failed to delete job",
-                isLoading: false
+                isLoading: false,
             });
         }
     },

@@ -50,9 +50,12 @@ export default function Home() {
       )}
 
       {!isLoading && resumes?.length === 0 && (
-        <div className="flex flex-col items-center justify-center mt-10 gap-4">
-          <Link to="/upload" className="primary-button w-fit text-xl font-semibold">
-            Upload Resume
+        <div className="flex flex-wrap items-center justify-center mt-8 gap-3">
+          <Link to="/upload" className="primary-button w-fit text-base font-semibold px-6 py-3">
+            Analyze a Resume
+          </Link>
+          <Link to="/match-lab" className="bg-white border border-gray-200 text-gray-800 rounded-full px-6 py-3 text-base font-semibold hover:bg-gray-50 transition-colors">
+            Open Match Lab
           </Link>
         </div>
       )}

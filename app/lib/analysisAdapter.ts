@@ -20,6 +20,10 @@ type BackendAnalysis = {
   content_feedback?: FeedbackGroup
   structure_feedback?: FeedbackGroup
   skills_feedback?: FeedbackGroup
+  keyword_matches?: KeywordMatches
+  parse_health?: ParseHealth
+  score_breakdown?: ScoreBreakdown
+  latency_ms?: number
 }
 
 const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)))
@@ -46,7 +50,6 @@ export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | unde
   const overallScore = clamp(overallRaw)
   const semanticScore = clamp(semanticRaw)
   const contentScore = clamp(overallRaw)
-  // Structure is a blend of experience and project alignment
   const structureScore = clamp(experienceRaw * 0.7 + projectRaw * 0.3)
   const skillsScore = clamp(skillRaw)
 
@@ -57,6 +60,13 @@ export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | unde
     recruiterImpactScore: clamp(analysis?.recruiter_impact_score ?? overallRaw),
     technicalStrengthScore: clamp(analysis?.technical_strength_score ?? overallRaw),
     faangReadinessScore: clamp(analysis?.faang_readiness_score ?? overallRaw),
+    semanticScore,
+    skillOverlapScore: skillsScore,
+    missingSkills,
+    latencyMs: analysis?.latency_ms,
+    keywordMatches: analysis?.keyword_matches,
+    parseHealth: analysis?.parse_health,
+    scoreBreakdown: analysis?.score_breakdown,
     ATS: {
       score: overallScore,
       tips: [
@@ -74,8 +84,8 @@ export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | unde
     content: {
       score: contentScore,
       tips: [
-        ...(analysis?.content_feedback?.strengths || []).map((s) => scoreTip('good', s, 'Highly relevant backend and systems domain signals.')),
-        ...(analysis?.content_feedback?.weaknesses || []).map((w) => scoreTip('improve', w, 'Provide deeper evidence of engineering quality and scale.')),
+        ...(analysis?.content_feedback?.strengths || []).map((s) => scoreTip('good', s, 'Highly relevant domain signals and measurable impact.')),
+        ...(analysis?.content_feedback?.weaknesses || []).map((w) => scoreTip('improve', w, 'Provide deeper evidence of quality and scale.')),
       ],
     },
     structure: {
@@ -88,9 +98,12 @@ export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | unde
     skills: {
       score: skillsScore,
       tips: [
-        ...(analysis?.skills_feedback?.strengths || []).map((s) => scoreTip('good', s, 'Required tech stack keywords are present.')),
+        ...(analysis?.skills_feedback?.strengths || []).map((s) => scoreTip('good', s, 'Required stack keywords are present.')),
         ...(analysis?.skills_feedback?.weaknesses || []).map((w) => scoreTip('improve', w, 'Incorporate key frameworks to beat search filters.')),
-        ...missingSkills.slice(0, 4).map((skill) => scoreTip('improve', `Add ${skill}`, 'Highly requested key keyword for this target role.')),
+        ...missingSkills
+          .filter(skill => !(analysis?.skills_feedback?.weaknesses || []).some(w => w.toLowerCase().includes(skill.toLowerCase())))
+          .slice(0, 4)
+          .map((skill) => scoreTip('improve', `Add ${skill}`, 'Highly requested key keyword for this target role.')),
       ],
     },
   }
