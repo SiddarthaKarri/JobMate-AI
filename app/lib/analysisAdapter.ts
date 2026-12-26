@@ -12,6 +12,9 @@ type BackendAnalysis = {
   skill_overlap_score?: number
   project_relevance_score?: number
   experience_relevance_score?: number
+  tone_score?: number
+  content_score?: number
+  structure_score?: number
   missing_skills?: string[]
   strengths?: string[]
   weaknesses?: string[]
@@ -51,9 +54,27 @@ export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | unde
 
   const overallScore = clamp(overallRaw)
   const semanticScore = clamp(semanticRaw)
-  const contentScore = clamp(overallRaw)
-  const structureScore = clamp(experienceRaw * 0.7 + projectRaw * 0.3)
   const skillsScore = clamp(skillRaw)
+
+  // Use dedicated category scores from backend (never conflate Tone with raw cosine similarity!)
+  const hasToneIssues = (analysis?.tone_feedback?.weaknesses?.length || 0) > 0
+  const fallbackTone =
+    overallScore <= 15 && skillsScore === 0
+      ? 0
+      : hasToneIssues
+      ? 68
+      : (analysis?.tone_feedback?.strengths?.length || 0) > 0
+      ? 92
+      : Math.max(50, semanticScore)
+
+  const toneScore = clamp(analysis?.tone_score ?? fallbackTone)
+  const contentScore = clamp(analysis?.content_score ?? overallRaw)
+  const structureScore = clamp(
+    analysis?.structure_score ??
+      (overallScore <= 15 && skillsScore === 0
+        ? 0
+        : analysis?.parse_health?.score ?? (experienceRaw * 0.7 + projectRaw * 0.3))
+  )
 
   const missingSkills = analysis?.missing_skills || []
 
@@ -79,7 +100,7 @@ export const normalizeBackendAnalysis = (analysis: BackendAnalysis | null | unde
       ],
     },
     toneAndStyle: {
-      score: semanticScore,
+      score: toneScore,
       tips: [
         ...(analysis?.tone_feedback?.strengths || []).map((s) => scoreTip('good', s, 'Strong action-oriented voice throughout.')),
         ...(analysis?.tone_feedback?.weaknesses || []).map((w) => scoreTip('improve', w, 'Elevate verb power and technical writing clarity.')),
